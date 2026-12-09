@@ -120,6 +120,14 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
+    app.add_main_option("version", glib::Char::from(b'v'), glib::OptionFlags::NONE, glib::OptionArg::None, "Show the version", None);
+    app.connect_handle_local_options(|_, options| {
+        if options.contains("version") {
+            println!("Inkdown {}", env!("CARGO_PKG_VERSION"));
+            return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+        }
+        std::ops::ControlFlow::Continue(())
+    });
     app.connect_startup(move |app| {
         let display = gdk::Display::default().unwrap();
         let css = gtk::CssProvider::new();
@@ -241,6 +249,7 @@ impl Window {
         );
         let menu = gio::Menu::new();
         menu.append(Some("Preferences"), Some("win.preferences"));
+        menu.append(Some("About Inkdown"), Some("win.about"));
         header.pack_end(
             &gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
@@ -430,6 +439,15 @@ impl Window {
                 }
             }),
             win_action("preferences", |w| settings::present(&w.window)),
+            win_action("about", |w| {
+                adw::AboutDialog::builder()
+                    .application_name("Inkdown")
+                    .application_icon(APP_ID)
+                    .version(env!("CARGO_PKG_VERSION"))
+                    .comments("GNOME-style lightweight Markdown rich viewer")
+                    .build()
+                    .present(Some(&w.window));
+            }),
             // Sent to every window by Preferences when the theme changes.
             win_action("restyle", |w| w.tabs().iter().for_each(|t| t.apply_theme())),
         ]);

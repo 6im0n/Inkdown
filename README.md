@@ -137,3 +137,10 @@ For comparison, GNOME Text Editor on the same files uses 69 MiB (PSS) and 30 MiB
 memory. The Blocks layout costs more on big files: 63 ms of paint per keystroke and 170 MiB.
 Rendering on the CPU (`GSK_RENDERER=cairo`) saves about 38 MiB, but scrolling a big file
 then costs 64 ms of CPU per frame instead of 7 ms.
+
+## Releases
+
+`inkdown --version` and **About Inkdown** in the main menu show the version, which comes
+from `Cargo.toml`. [CHANGELOG.md](CHANGELOG.md) lists what changed in each release. To make
+a release: bump `version` in `Cargo.toml`, move the "Unreleased" notes in the changelog under
+the new version, commit, then tag it (`git tag v0.2.0`).

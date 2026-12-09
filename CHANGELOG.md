@@ -1,0 +1,22 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). While the version starts with
+0, any release may change behaviour.
+
+## Unreleased
+
+## 0.1.0 – 2026-12-09
+
+First release.
+
+- Rich, Split and Text views (Ctrl+1/2/3), with a GitHub-style rich view and syntax-coloured code.
+- Mermaid diagrams drawn natively, with no browser engine.
+- ▶ button on shell code blocks to run them in a terminal.
+- Autosave, live reload when another program changes the file, and a guard against
+  overwriting those changes.
+- Outline sidebar (F9), and find and replace in every view (Ctrl+F, Ctrl+H).
+- Tabs: open several files, drag a tab out to a new window.
+- Clickable task list checkboxes that edit the file.
+- README-style HTML: centered logos, headings and text.
+- Preferences: default view for new tabs, continuous or blocks layout, themes.
+- About dialog and `inkdown --version`.
