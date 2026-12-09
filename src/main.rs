@@ -43,7 +43,7 @@ impl Mode {
 #[derive(Debug, PartialEq, Eq)]
 enum Sync {
     /// Already equal.
-    InSync,
+    Equal,
     /// Disk changed, no local edits: load the disk version.
     Reload,
     /// Local edits, disk untouched since we last read/wrote it: write ours.
@@ -55,7 +55,7 @@ enum Sync {
 /// `known` is the disk content we last read or wrote.
 fn decide(disk: &str, known: &str, buffer: &str) -> Sync {
     if disk == buffer {
-        Sync::InSync
+        Sync::Equal
     } else if buffer == known {
         Sync::Reload
     } else if disk == known {
@@ -73,6 +73,12 @@ fn main() -> glib::ExitCode {
     app.connect_startup(|app| {
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("style.css"));
+        // An app-made provider ignores the dark scheme unless told; this drives the @media query.
+        gtk::Settings::default()
+            .unwrap()
+            .bind_property("gtk-interface-color-scheme", &css, "prefers-color-scheme")
+            .sync_create()
+            .build();
         // Above APPLICATION (600) so code-block backgrounds beat the sourceview scheme.
         gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &css, 700);
         let quit = gio::ActionEntry::builder("quit")
@@ -162,8 +168,13 @@ impl Win {
             .tightening_threshold(720)
             .child(&preview)
             .build();
-        let preview_scroll = gtk::ScrolledWindow::builder()
+        // The automatic viewport gives content its minimum height, which is 0 for shrinkable pictures.
+        let viewport = gtk::Viewport::builder()
+            .vscroll_policy(gtk::ScrollablePolicy::Natural)
             .child(&preview_clamp)
+            .build();
+        let preview_scroll = gtk::ScrolledWindow::builder()
+            .child(&viewport)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .hexpand(true)
             .css_classes(["markdown-page"])
@@ -172,6 +183,8 @@ impl Win {
         let paned = gtk::Paned::builder()
             .start_child(&editor_scroll)
             .end_child(&preview_scroll)
+            // Half the default width; set_mode re-centres once the real width is known.
+            .position(550)
             .shrink_start_child(false)
             .shrink_end_child(false)
             .build();
@@ -491,10 +504,10 @@ impl Win {
         else {
             return;
         };
-        if self.mode.get() != Mode::Text {
-            if let Some(p) = widget.compute_point(&self.preview_clamp, &gtk::graphene::Point::zero()) {
-                self.preview_scroll.vadjustment().set_value(f64::from(p.y()) - 8.0);
-            }
+        if self.mode.get() != Mode::Text
+            && let Some(p) = widget.compute_point(&self.preview_clamp, &gtk::graphene::Point::zero())
+        {
+            self.preview_scroll.vadjustment().set_value(f64::from(p.y()) - 8.0);
         }
         if self.mode.get() != Mode::Rich {
             let chars = self.text().get(..offset).map_or(0, |s| s.chars().count());
@@ -590,9 +603,8 @@ impl Win {
         self.file.replace(Some(file));
         self.known.replace(text.clone());
         self.renderer.borrow_mut().reset();
-        self.buffer.begin_irreversible_action();
+        // set_text is not undoable, so a fresh file starts with an empty undo history.
         self.buffer.set_text(&text);
-        self.buffer.end_irreversible_action();
         self.buffer.place_cursor(&self.buffer.start_iter());
         self.buffer.set_modified(false);
         self.banner.set_revealed(false);
@@ -621,7 +633,7 @@ impl Win {
         let buffer = self.text();
         let action = decide(&disk, &self.known.borrow(), &buffer);
         match action {
-            Sync::InSync => {
+            Sync::Equal => {
                 self.known.replace(disk);
                 self.buffer.set_modified(false);
                 self.banner.set_revealed(false);
@@ -648,8 +660,11 @@ impl Win {
         let cursor = self.buffer.cursor_position();
         let adj = self.editor_scroll.vadjustment();
         let scroll = adj.value();
+        // delete + insert instead of set_text, which is irreversible: Ctrl+Z can undo a reload.
+        let (mut start, mut end) = self.buffer.bounds();
         self.buffer.begin_user_action();
-        self.buffer.set_text(&text);
+        self.buffer.delete(&mut start, &mut end);
+        self.buffer.insert(&mut start, &text);
         self.buffer.end_user_action();
         self.buffer.place_cursor(&self.buffer.iter_at_offset(cursor));
         // The text view revalidates lines in idle; restore scroll after that.
@@ -707,7 +722,7 @@ mod tests {
     #[test]
     fn decide_covers_every_case() {
         // Our own write echoing back through the file monitor.
-        assert_eq!(decide("a", "old", "a"), Sync::InSync);
+        assert_eq!(decide("a", "old", "a"), Sync::Equal);
         // An agent edited the file and we have no local edits.
         assert_eq!(decide("agent", "a", "a"), Sync::Reload);
         // We typed and the disk is still what we last saw.

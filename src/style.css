@@ -50,7 +50,7 @@
 .h5 { font-size: .875em; }
 .h6 { font-size: .85em; color: var(--muted); }
 
-label link { color: var(--link); }
+.markdown-page label link { color: var(--link); }
 
 .code-block { background: var(--code-bg); border-radius: 6px; }
 .code-block textview,
