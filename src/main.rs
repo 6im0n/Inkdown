@@ -148,7 +148,8 @@ fn main() -> glib::ExitCode {
             ("win.find-next", &["<Ctrl>g"]),
             ("win.find-prev", &["<Ctrl><Shift>g"]),
             ("win.outline", &["F9"]),
-            ("win.open", &["<Ctrl>o", "<Ctrl>t"]),
+            ("win.open", &["<Ctrl>o"]),
+            ("win.open-tab", &["<Ctrl>t"]),
             ("win.save", &["<Ctrl>s"]),
             ("win.preferences", &["<Ctrl>comma"]),
             ("win.close-tab", &["<Ctrl>w"]),
@@ -183,6 +184,11 @@ thread_local! {
 /// The tab whose page child is `child`.
 fn tab_of(child: &gtk::Widget) -> Option<Rc<Tab>> {
     TABS.with_borrow(|tabs| tabs.iter().find(|t| t.root.upcast_ref::<gtk::Widget>() == child).cloned())
+}
+
+/// The tab showing `file`, in any window.
+fn tab_showing(file: &gio::File) -> Option<Rc<Tab>> {
+    TABS.with_borrow(|tabs| tabs.iter().find(|t| t.file.borrow().as_ref().is_some_and(|f| f.equal(file))).cloned())
 }
 
 /// A window: the header bar and the tabs. Its actions go to the selected tab.
@@ -221,9 +227,16 @@ impl Window {
         header.pack_start(&outline_toggle);
         header.pack_start(
             &gtk::Button::builder()
+                .icon_name("document-open-symbolic")
+                .tooltip_text("Open in This Tab (Ctrl+O)")
+                .action_name("win.open")
+                .build(),
+        );
+        header.pack_start(
+            &gtk::Button::builder()
                 .icon_name("tab-new-symbolic")
                 .tooltip_text("Open in New Tab (Ctrl+T)")
-                .action_name("win.open")
+                .action_name("win.open-tab")
                 .build(),
         );
         let menu = gio::Menu::new();
@@ -409,7 +422,8 @@ impl Window {
             tab_action("find-prev", |t| t.search.prev()),
             tab_action("save", |t| t.save_now()),
             win_action("outline", |w| w.outline_toggle.set_active(!w.outline_toggle.is_active())),
-            win_action("open", |w| w.open_dialog()),
+            win_action("open", |w| w.open_dialog(false)),
+            win_action("open-tab", |w| w.open_dialog(true)),
             win_action("close-tab", |w| {
                 if let Some(page) = w.tab_view.selected_page() {
                     w.tab_view.close_page(&page);
@@ -460,10 +474,7 @@ impl Window {
     /// Open each file in a tab: one already open is selected, an empty selected tab is reused.
     fn open_files(self: &Rc<Self>, files: &[gio::File]) {
         for file in files {
-            let open = TABS.with_borrow(|tabs| {
-                tabs.iter().find(|t| t.file.borrow().as_ref().is_some_and(|f| f.equal(file))).cloned()
-            });
-            if let Some(tab) = open {
+            if let Some(tab) = tab_showing(file) {
                 tab.select();
                 continue;
             }
@@ -475,7 +486,18 @@ impl Window {
         }
     }
 
-    fn open_dialog(self: &Rc<Self>) {
+    /// Show `file` in the selected tab instead of its current file; a file already open
+    /// elsewhere gets its tab selected, so two tabs never autosave the same file.
+    fn open_here(self: &Rc<Self>, file: gio::File) {
+        match (tab_showing(&file), self.tab()) {
+            (Some(tab), _) => tab.select(),
+            (None, Some(tab)) => tab.open(file),
+            (None, None) => self.add_tab().open(file),
+        }
+    }
+
+    /// Ask for files: one for the selected tab, or several for new tabs.
+    fn open_dialog(self: &Rc<Self>, new_tab: bool) {
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("Markdown"));
         filter.add_mime_type("text/markdown");
@@ -484,24 +506,24 @@ impl Window {
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
-        gtk::FileDialog::builder()
-            .title("Open Markdown Files")
-            .filters(&filters)
-            .build()
-            .open_multiple(
-                Some(&self.window),
-                gio::Cancellable::NONE,
-                glib::clone!(
-                    #[weak(rename_to = win)]
-                    self,
-                    move |result| {
-                        if let Ok(files) = result {
-                            let files: Vec<gio::File> = files.iter::<gio::File>().filter_map(Result::ok).collect();
-                            win.open_files(&files);
-                        }
-                    }
-                ),
-            );
+        let dialog = gtk::FileDialog::builder().filters(&filters).build();
+        let weak = Rc::downgrade(self);
+        if new_tab {
+            dialog.set_title("Open in New Tabs");
+            dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |result| {
+                if let (Some(win), Ok(files)) = (weak.upgrade(), result) {
+                    let files: Vec<gio::File> = files.iter::<gio::File>().filter_map(Result::ok).collect();
+                    win.open_files(&files);
+                }
+            });
+        } else {
+            dialog.set_title("Open in This Tab");
+            dialog.open(Some(&self.window), gio::Cancellable::NONE, move |result| {
+                if let (Some(win), Ok(file)) = (weak.upgrade(), result) {
+                    win.open_here(file);
+                }
+            });
+        }
     }
 }
 
