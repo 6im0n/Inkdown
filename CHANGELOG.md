@@ -3,6 +3,10 @@
 Versions follow [semantic versioning](https://semver.org). While the version starts with
 0, any release may change behaviour.
 
+## 0.1.4 – 2026-12-09
+
+- Ctrl+1/2/3 switch views on every keyboard layout (AZERTY, QWERTZ…) and from the numpad.
+
 ## 0.1.3 – 2026-12-09
 
 - Close All Tabs in the main menu: saves and closes every tab, keeping the window on an empty tab.

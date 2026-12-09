@@ -148,10 +148,7 @@ fn main() -> glib::ExitCode {
             .build();
         app.add_action_entries([quit]);
         for (action, keys) in [
-            ("win.mode::rich", &["<Ctrl>1"][..]),
-            ("win.mode::split", &["<Ctrl>2"]),
-            ("win.mode::text", &["<Ctrl>3"]),
-            ("win.find", &["<Ctrl>f"]),
+            ("win.find", &["<Ctrl>f"][..]),
             ("win.replace", &["<Ctrl>h"]),
             ("win.find-next", &["<Ctrl>g"]),
             ("win.find-prev", &["<Ctrl><Shift>g"]),
@@ -315,6 +312,32 @@ impl Window {
     }
 
     fn connect_signals(self: &Rc<Self>) {
+        // Ctrl+1/2/3 by physical key: on AZERTY and other layouts the digits need Shift, so an
+        // accelerator on "1" never fires. Any key carrying 1, 2 or 3 (numpad too) counts.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = win)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |keys, _, code, state| {
+                let mods = state & gtk::accelerator_get_default_mod_mask();
+                if !mods.contains(gdk::ModifierType::CONTROL_MASK)
+                    || !(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK).contains(mods)
+                {
+                    return glib::Propagation::Proceed;
+                }
+                let digit = WidgetExt::display(&win.window).map_keycode(code).unwrap_or_default().into_iter()
+                    .filter(|(key, _)| key.group() as u32 == keys.group())
+                    .find_map(|(_, keyval)| keyval.to_unicode().filter(|c| ('1'..='3').contains(c)));
+                let Some(digit) = digit else { return glib::Propagation::Proceed };
+                let mode = [Mode::Rich, Mode::Split, Mode::Text][digit as usize - '1' as usize];
+                win.modes.set_active_name(Some(mode.name()));
+                glib::Propagation::Stop
+            }
+        ));
+        self.window.add_controller(keys);
         self.modes.connect_active_name_notify(glib::clone!(
             #[weak(rename_to = win)]
             self,
