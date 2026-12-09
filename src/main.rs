@@ -247,9 +247,14 @@ impl Window {
                 .action_name("win.open-tab")
                 .build(),
         );
+        let tabs_section = gio::Menu::new();
+        tabs_section.append(Some("Close All Tabs"), Some("win.close-all-tabs"));
+        let app_section = gio::Menu::new();
+        app_section.append(Some("Preferences"), Some("win.preferences"));
+        app_section.append(Some("About Inkdown"), Some("win.about"));
         let menu = gio::Menu::new();
-        menu.append(Some("Preferences"), Some("win.preferences"));
-        menu.append(Some("About Inkdown"), Some("win.about"));
+        menu.append_section(None, &tabs_section);
+        menu.append_section(None, &app_section);
         header.pack_end(
             &gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
@@ -437,6 +442,11 @@ impl Window {
                 if let Some(page) = w.tab_view.selected_page() {
                     w.tab_view.close_page(&page);
                 }
+            }),
+            // Ends on an empty tab, so the window stays open; each tab saves its edits as it closes.
+            win_action("close-all-tabs", |w| {
+                let keep = w.add_tab();
+                w.tab_view.close_other_pages(&w.tab_view.page(&keep.root));
             }),
             win_action("preferences", |w| settings::present(&w.window)),
             win_action("about", |w| {
