@@ -1,4 +1,4 @@
-//! Benchmark run, compiled only with `--features bench` and driven by bench/run.sh.
+//! Benchmark run, compiled only with `--features bench` and driven by assets/bench-run.sh.
 //! Prints `bench <key> <value>` lines on stderr, then quits.
 
 use std::sync::OnceLock;

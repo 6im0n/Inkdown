@@ -1,9 +1,11 @@
 #!/bin/sh
 # Inkdown benchmark: startup, full render, typing, scrolling, RAM, CPU and GPU, for a small
 # and a big file in both rich-view layouts. Everything runs in a hidden headless GNOME
-# session (mutter --headless), so nothing opens on screen. Usage: bench/run.sh
+# session (mutter --headless), so nothing opens on screen. Usage: assets/bench-run.sh
 set -eu
-cd "$(dirname "$0")/.."
+# Absolute, so the "$self" --inner calls below still work after the cd.
+self=$(realpath "$0")
+cd "$(dirname "$self")/.."
 
 if [ "${1:-}" = --inner ]; then
     # Inside a private D-Bus session. $2: command, $3: config dir, $4: log, $5: file.
@@ -49,13 +51,13 @@ for file in small big; do
     for layout in continuous blocks; do
         echo "running $file / $layout…" >&2
         cp "$work/$file.md" "$work/run.md"
-        dbus-run-session -- "$0" --inner "$BIN" "$work/$layout" "$work/$file-$layout.log" "$work/run.md" 2>/dev/null
+        dbus-run-session -- "$self" --inner "$BIN" "$work/$layout" "$work/$file-$layout.log" "$work/run.md" 2>/dev/null
         runs="$runs $file-$layout"
     done
     if command -v gnome-text-editor >/dev/null; then
         echo "running $file / GNOME Text Editor…" >&2
         cp "$work/$file.md" "$work/run.md"
-        dbus-run-session -- "$0" --inner "gnome-text-editor --standalone" "$work/continuous" "$work/$file-gte.log" "$work/run.md" 2>/dev/null
+        dbus-run-session -- "$self" --inner "gnome-text-editor --standalone" "$work/continuous" "$work/$file-gte.log" "$work/run.md" 2>/dev/null
     fi
 done
 

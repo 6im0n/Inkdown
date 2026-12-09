@@ -88,10 +88,10 @@ documents every key.
 
 ## Performance
 
-`bench/run.sh` measures startup, rendering, typing, scrolling, RAM, CPU and GPU in a hidden
-headless GNOME session (nothing opens on screen). It needs `mutter`, and uses `nvidia-smi`
-for GPU numbers when present. Run `GSK_RENDERER=cairo bench/run.sh` to compare with CPU
-rendering.
+`assets/bench-run.sh` measures startup, rendering, typing, scrolling, RAM, CPU and GPU in
+a hidden headless GNOME session (nothing opens on screen). It needs `mutter`, and uses
+`nvidia-smi` for GPU numbers when present. Run `GSK_RENDERER=cairo assets/bench-run.sh` to
+compare with CPU rendering.
 
 Results on a Ryzen 7 3700X with an RTX 3080 (Vulkan renderer). The small file is
 `samples/demo.md` (147 lines); the big file is 35 copies of it (5,145 lines):

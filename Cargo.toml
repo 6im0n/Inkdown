@@ -12,5 +12,5 @@ resvg = "0.51.0"
 sourceview5 = "0.11.3"
 
 [features]
-# Benchmark hook for bench/run.sh; never in a normal build.
+# Benchmark hook for assets/bench-run.sh; never in a normal build.
 bench = []
