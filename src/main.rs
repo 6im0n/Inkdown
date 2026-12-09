@@ -1,3 +1,5 @@
+#[cfg(feature = "bench")]
+mod bench;
 mod blocksel;
 mod flow;
 mod mermaid;
@@ -110,6 +112,8 @@ fn decide(disk: &str, known: &str, buffer: &str) -> Sync {
 }
 
 fn main() -> glib::ExitCode {
+    #[cfg(feature = "bench")]
+    bench::start();
     let settings = settings::load();
     let blocks = settings.blocks;
     let app = adw::Application::builder()
@@ -163,6 +167,8 @@ fn main() -> glib::ExitCode {
         let win = app.active_window().and_then(|w| Window::of(&w)).unwrap_or_else(|| Window::new(app, blocks));
         win.open_files(files);
         win.window.present();
+        #[cfg(feature = "bench")]
+        bench::run(&win);
     });
     app.run()
 }

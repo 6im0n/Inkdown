@@ -78,3 +78,28 @@ cp theme/github.theme ~/.config/inkdown/themes/mine.theme
 Change `Name=` and any colours, then pick the theme in Preferences. Keys you leave out
 fall back to GitHub's, so a theme can be as short as a few lines. `theme/github.theme`
 documents every key.
+
+## Performance
+
+`bench/run.sh` measures startup, rendering, typing, scrolling, RAM, CPU and GPU in a hidden
+headless GNOME session (nothing opens on screen). It needs `mutter`, and uses `nvidia-smi`
+for GPU numbers when present. Run `GSK_RENDERER=cairo bench/run.sh` to compare with CPU
+rendering.
+
+Results on a Ryzen 7 3700X with an RTX 3080 (Vulkan renderer). The small file is
+`samples/demo.md` (147 lines); the big file is 35 copies of it (5,145 lines):
+
+| | small | big |
+|---|---:|---:|
+| Startup to first frame | 0.78 s | 1.08 s |
+| Full render (open, theme change) | 91 ms | 305 ms |
+| Keystroke in Split mode: render + paint | 0.8 ms | 3.8 ms |
+| CPU per keystroke | 1.6 ms | 7.3 ms |
+| Idle CPU | 0.05 % | 0.06 % |
+| RAM (PSS) after opening | 90 MiB | 110 MiB |
+| GPU memory | 22 MiB | 22 MiB |
+
+For comparison, GNOME Text Editor on the same files uses 69 MiB (PSS) and 30 MiB of GPU
+memory. The Blocks layout costs more on big files: 63 ms of paint per keystroke and 170 MiB.
+Rendering on the CPU (`GSK_RENDERER=cairo`) saves about 38 MiB, but scrolling a big file
+then costs 64 ms of CPU per frame instead of 7 ms.

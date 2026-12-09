@@ -10,3 +10,7 @@ merman = { version = "0.12.3", features = ["native-compact"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 resvg = "0.51.0"
 sourceview5 = "0.11.3"
+
+[features]
+# Benchmark hook for bench/run.sh; never in a normal build.
+bench = []
