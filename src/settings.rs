@@ -13,7 +13,11 @@ pub struct Settings {
     /// Read once at startup, so only one renderer is ever loaded.
     pub blocks: bool,
     pub theme: String,
+    /// The view a new tab opens in: "rich", "split" or "text".
+    pub mode: String,
 }
+
+const MODES: [(&str, &str); 3] = [("rich", "Rich"), ("split", "Split"), ("text", "Text")];
 
 fn path() -> PathBuf {
     glib::user_config_dir().join("inkdown").join("settings.ini")
@@ -26,6 +30,7 @@ pub fn load() -> Settings {
     Settings {
         blocks: kf.string(GROUP, "layout").is_ok_and(|v| v == "blocks"),
         theme: kf.string(GROUP, "theme").map(String::from).unwrap_or_else(|_| "GitHub".into()),
+        mode: kf.string(GROUP, "mode").map(String::from).unwrap_or_else(|_| "rich".into()),
     }
 }
 
@@ -34,6 +39,7 @@ impl Settings {
         let kf = glib::KeyFile::new();
         kf.set_string(GROUP, "layout", if self.blocks { "blocks" } else { "continuous" });
         kf.set_string(GROUP, "theme", &self.theme);
+        kf.set_string(GROUP, "mode", &self.mode);
         std::fs::create_dir_all(path().parent().expect("has a parent")).map_err(|e| e.to_string())?;
         kf.save_to_file(path()).map_err(|e| e.to_string())
     }
@@ -65,6 +71,20 @@ pub fn present(parent: &adw::ApplicationWindow) {
             dialog.add_toast(adw::Toast::new("Restart Inkdown to switch the layout"));
         }
     ));
+    let mode = adw::ComboRow::builder()
+        .title("Default View")
+        .subtitle("How new tabs open a file")
+        .model(&gtk::StringList::new(&MODES.map(|(_, label)| label)))
+        .selected(MODES.iter().position(|(name, _)| *name == load().mode).unwrap_or(0) as u32)
+        .build();
+    mode.connect_selected_notify(glib::clone!(
+        #[weak] dialog,
+        move |row| saved(&dialog, &|s| s.mode = MODES[row.selected() as usize].0.into())
+    ));
+    let opening = adw::PreferencesGroup::builder().title("Opening").build();
+    opening.add(&mode);
+    page.add(&opening);
+
     let view = adw::PreferencesGroup::builder().title("Rich View").build();
     view.add(&layout);
     page.add(&view);

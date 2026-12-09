@@ -676,7 +676,7 @@ impl Tab {
             .button_label("Reload")
             .build();
 
-        let mode = Rc::new(Cell::new(Mode::Rich));
+        let mode = Rc::new(Cell::new(Mode::from_name(&settings::load().mode).unwrap_or_default()));
         let search = search::Search::new(&editor, &preview, &preview_scroll, rich.clone(), mode.clone());
 
         // Search floats over the top-right corner of the content, like an IDE find widget.
