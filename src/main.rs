@@ -258,11 +258,16 @@ impl Win {
         let mode = Rc::new(Cell::new(Mode::Rich));
         let search = search::Search::new(&editor, &preview, &preview_scroll, renderer.clone(), mode.clone());
 
+        // Search floats over the top-right corner of the content, like an IDE find widget.
+        search.bar.set_halign(gtk::Align::End);
+        search.bar.set_valign(gtk::Align::Start);
+        search.bar.add_css_class("floating-search");
+        let content = gtk::Overlay::builder().child(&stack).build();
+        content.add_overlay(&search.bar);
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&stack));
+        toasts.set_child(Some(&content));
         let toolbar = adw::ToolbarView::builder().content(&toasts).build();
         toolbar.add_top_bar(&header);
-        toolbar.add_top_bar(&search.bar);
         toolbar.add_top_bar(&banner);
 
         let window = adw::ApplicationWindow::builder()

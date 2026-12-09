@@ -37,7 +37,7 @@ struct Hit {
 }
 
 pub struct Search {
-    /// Added by the window under the header bar.
+    /// Floated by the window over the content's top-right corner.
     pub bar: gtk::SearchBar,
     entry: gtk::SearchEntry,
     count: gtk::Label,

@@ -87,3 +87,14 @@
 .marker { min-width: 24px; }
 .footnote { font-size: .875em; color: var(--muted); }
 .error { color: var(--caution); }
+
+/* Ctrl+F card floating over the top-right corner (overrides the full-width searchbar look). */
+.floating-search > revealer > box {
+  margin: 8px 16px;
+  padding: 6px;
+  border: none;
+  border-radius: 12px;
+  background: var(--popover-bg-color);
+  color: var(--popover-fg-color);
+  box-shadow: 0 1px 5px 1px alpha(black, 0.09), 0 2px 14px 3px alpha(black, 0.05);
+}
