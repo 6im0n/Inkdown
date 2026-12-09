@@ -98,3 +98,12 @@
   color: var(--popover-fg-color);
   box-shadow: 0 1px 5px 1px alpha(black, 0.09), 0 2px 14px 3px alpha(black, 0.05);
 }
+
+/* Blocks selected by dragging across them or Ctrl+A in the rich view (Ctrl+C copies). */
+.block.block-selected {
+  background: color-mix(in srgb, var(--accent-bg-color) 20%, transparent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent-bg-color) 20%, transparent);
+  border-radius: 4px;
+}
+/* The label under the drag keeps its own text selection; hide it so only blocks show. */
+.block.block-selected label > selection { background: transparent; color: inherit; }

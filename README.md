@@ -30,6 +30,7 @@ xdg-mime default inkdown.desktop text/markdown   # optional: make it the default
 | Ctrl+G / Ctrl+Shift+G | Next / previous match |
 | Esc | Close search |
 | F9 | Outline sidebar |
+| Drag across blocks / Ctrl+A, then Ctrl+C | Rich view: copy whole blocks as Markdown |
 | Ctrl+O | Open |
 | Ctrl+S | Save now |
 | Ctrl+W | Close |

@@ -1,3 +1,4 @@
+mod blocksel;
 mod mermaid;
 mod render;
 mod search;
@@ -130,6 +131,7 @@ struct Win {
     banner: adw::Banner,
     toasts: adw::ToastOverlay,
     search: Rc<search::Search>,
+    blocksel: Rc<blocksel::BlockSelection>,
     renderer: Rc<RefCell<render::Renderer>>,
     mode: Rc<Cell<Mode>>,
     file: RefCell<Option<gio::File>>,
@@ -257,6 +259,21 @@ impl Win {
         let renderer = Rc::new(RefCell::new(render::Renderer::default()));
         let mode = Rc::new(Cell::new(Mode::Rich));
         let search = search::Search::new(&editor, &preview, &preview_scroll, renderer.clone(), mode.clone());
+        let toasts = adw::ToastOverlay::new();
+        let blocksel = blocksel::BlockSelection::attach(
+            &preview,
+            &preview_scroll,
+            renderer.clone(),
+            buffer.clone().upcast(),
+            glib::clone!(
+                #[weak]
+                toasts,
+                move |n| {
+                    let blocks = if n == 1 { "block" } else { "blocks" };
+                    toasts.add_toast(adw::Toast::new(&format!("Copied {n} {blocks} as Markdown")));
+                }
+            ),
+        );
 
         // Search floats over the top-right corner of the content, like an IDE find widget.
         search.bar.set_halign(gtk::Align::End);
@@ -264,7 +281,6 @@ impl Win {
         search.bar.add_css_class("floating-search");
         let content = gtk::Overlay::builder().child(&stack).build();
         content.add_overlay(&search.bar);
-        let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&content));
         let toolbar = adw::ToolbarView::builder().content(&toasts).build();
         toolbar.add_top_bar(&header);
@@ -295,6 +311,7 @@ impl Win {
             banner,
             toasts,
             search,
+            blocksel,
             renderer,
             mode,
             file: RefCell::default(),
@@ -482,6 +499,7 @@ impl Win {
             on_link,
         };
         self.renderer.borrow_mut().render(&self.text(), &self.preview, &env);
+        self.blocksel.clear();
         self.rebuild_outline();
         self.search.refresh();
     }
