@@ -84,3 +84,8 @@ textview.flow .run-button { min-width: 28px; min-height: 28px; padding: 0; margi
 }
 /* The label under the drag keeps its own text selection; hide it so only blocks show. */
 .block.block-selected label > selection { background: transparent; color: inherit; }
+
+/* "$ inkdown FILE.md" on the empty tab: a dark terminal line in both themes. */
+.terminal-hint { background: #121212; color: #e6e6e6; border-radius: 8px; padding: 8px 16px; box-shadow: inset 0 0 0 1px alpha(#ffffff, .12); }
+.terminal-hint .prompt { color: #7ee787; }
+.terminal-hint label:selected, .terminal-hint selection { background: alpha(#e6e6e6, .3); }

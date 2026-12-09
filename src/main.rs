@@ -649,11 +649,18 @@ impl Tab {
             .css_classes(["pill", "suggested-action"])
             .halign(gtk::Align::Center)
             .build();
+        // A terminal line; only the command is selectable, so copying it leaves the prompt out.
+        let command = gtk::Box::builder().css_classes(["terminal-hint", "monospace"]).halign(gtk::Align::Center).build();
+        command.append(&gtk::Label::builder().label("$ ").css_classes(["prompt"]).build());
+        command.append(&gtk::Label::builder().label("inkdown FILE.md").selectable(true).build());
+        let actions = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        actions.append(&open_button);
+        actions.append(&gtk::Label::builder().label("or from a terminal").css_classes(["dim-label"]).margin_top(12).build());
+        actions.append(&command);
         let empty = adw::StatusPage::builder()
             .icon_name("text-x-generic-symbolic")
             .title("Open a Markdown File")
-            .description("Or run <tt>inkdown FILE.md</tt>")
-            .child(&open_button)
+            .child(&actions)
             .build();
         let stack = gtk::Stack::new();
         stack.add_named(&empty, Some("empty"));
