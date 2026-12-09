@@ -119,13 +119,17 @@ Results on a Ryzen 7 3700X with an RTX 3080 (Vulkan renderer). The small file is
 
 | | small | big |
 |---|---:|---:|
-| Startup to first frame | 0.78 s | 1.08 s |
-| Full render (open, theme change) | 91 ms | 305 ms |
-| Keystroke in Split mode: render + paint | 0.8 ms | 3.8 ms |
-| CPU per keystroke | 1.6 ms | 7.3 ms |
+| Startup to first frame | 0.61 s | 0.87 s |
+| Full render (open, theme change) | 18 ms | 194 ms |
+| Keystroke in Split mode: render + paint | 0.7 ms | 3.8 ms |
+| CPU per keystroke | 1.6 ms | 8.1 ms |
 | Idle CPU | 0.05 % | 0.06 % |
-| RAM (PSS) after opening | 90 MiB | 110 MiB |
+| RAM (PSS) after opening | 92 MiB | 109 MiB |
 | GPU memory | 22 MiB | 22 MiB |
+
+Syntax colours of code blocks and of the editor load just after the first frame, since
+compiling a language's rules costs 5–70 ms. Each run starts a fresh session, which adds
+about 0.25 s to startup that a normal desktop session doesn't pay.
 
 For comparison, GNOME Text Editor on the same files uses 69 MiB (PSS) and 30 MiB of GPU
 memory. The Blocks layout costs more on big files: 63 ms of paint per keystroke and 170 MiB.

@@ -407,6 +407,8 @@ pub struct Flow {
     /// One hidden GtkSourceView buffer per language: a new one recompiles the language's
     /// rules, ~10 ms per code block.
     highlighters: RefCell<HashMap<String, sourceview5::Buffer>>,
+    /// Code blocks in a language not compiled yet: (code, language id, start, dark).
+    pending: RefCell<Vec<(String, String, gtk::TextMark, bool)>>,
     /// The source last rendered, which copy reads from.
     src: RefCell<String>,
     /// Headings with their block index and rendered offset in it.
@@ -433,6 +435,7 @@ impl Flow {
             tags: RefCell::default(),
             textures: RefCell::default(),
             highlighters: RefCell::default(),
+            pending: RefCell::default(),
             src: RefCell::default(),
             headings: RefCell::default(),
             on_link: RefCell::default(),
@@ -468,7 +471,7 @@ impl Flow {
     }
 
     /// Render `src`, re-inserting only the blocks whose source changed.
-    pub fn render(&self, src: &str, env: &Env) {
+    pub fn render(self: &Rc<Self>, src: &str, env: &Env) {
         *self.view.imp().palette.borrow_mut() = Some(theme::current().palette(env.dark).clone());
         *self.on_link.borrow_mut() = Some(env.on_link.clone());
         if self.tags.borrow().is_empty() {
@@ -539,6 +542,11 @@ impl Flow {
         }
         *self.headings.borrow_mut() = headings;
         *self.src.borrow_mut() = src.to_owned();
+        if !self.pending.borrow().is_empty() {
+            // Idle runs after the pending redraw, so the text shows first and the colours follow.
+            let flow = Rc::downgrade(self);
+            glib::idle_add_local_once(move || flow.upgrade().iter().for_each(|f| f.highlight_pending()));
+        }
     }
 
     /// Forget everything (theme, scale or file changed); the next render rebuilds it all.
@@ -546,6 +554,9 @@ impl Flow {
         for b in self.blocks.borrow_mut().drain(..) {
             b.remove_children(&self.view);
             self.buffer.delete_mark(&b.mark);
+        }
+        for (_, _, mark, _) in self.pending.borrow_mut().drain(..) {
+            self.buffer.delete_mark(&mark);
         }
         self.buffer.set_text("");
         let table = self.buffer.tag_table();
@@ -1315,27 +1326,53 @@ impl<'a> Builder<'a> {
         self.gap = true;
     }
 
-    /// Copy GtkSourceView's syntax colours for `code` onto the text at buffer offset `at`.
+    /// Syntax colours for `code` at buffer offset `at`. A language's first use compiles its
+    /// rules (5–40 ms each), so new languages are coloured after the first paint.
     fn highlight(&self, code: &str, lang: &str, at: i32) {
         if lang.is_empty() {
             return;
         }
         let id = render::lang_id(lang);
-        let mut highlighters = self.flow.highlighters.borrow_mut();
-        let source = match highlighters.get(&id) {
+        if self.flow.highlighters.borrow().contains_key(&id) {
+            return self.flow.highlight(code, &id, at, self.env.dark);
+        }
+        let mark = self.flow.buffer.create_mark(None, &self.flow.buffer.iter_at_offset(at), true);
+        self.flow.pending.borrow_mut().push((code.to_string(), id, mark, self.env.dark));
+    }
+}
+
+impl Flow {
+    fn highlight_pending(&self) {
+        let pending = std::mem::take(&mut *self.pending.borrow_mut());
+        for (code, id, mark, dark) in pending {
+            let start = self.buffer.iter_at_mark(&mark);
+            let mut end = start;
+            end.forward_chars(code.chars().count() as i32);
+            // Skip a block re-rendered or removed since.
+            if self.buffer.text(&start, &end, true) == code {
+                self.highlight(&code, &id, start.offset(), dark);
+            }
+            self.buffer.delete_mark(&mark);
+        }
+    }
+
+    /// Copy GtkSourceView's syntax colours for `code` onto the text at buffer offset `at`.
+    fn highlight(&self, code: &str, id: &str, at: i32, dark: bool) {
+        let mut highlighters = self.highlighters.borrow_mut();
+        let source = match highlighters.get(id) {
             Some(b) => b.clone(),
             None => {
                 let languages = sourceview5::LanguageManager::default();
                 let Some(language) =
-                    languages.language(&id).or_else(|| languages.guess_language(Some(format!("x.{id}")), None))
+                    languages.language(id).or_else(|| languages.guess_language(Some(format!("x.{id}")), None))
                 else {
                     return;
                 };
-                let scheme = theme::current().palette(self.env.dark).code.clone();
+                let scheme = theme::current().palette(dark).code.clone();
                 let b = sourceview5::Buffer::new(None);
                 b.set_language(Some(&language));
                 b.set_style_scheme(sourceview5::StyleSchemeManager::default().scheme(&scheme).as_ref());
-                highlighters.insert(id, b.clone());
+                highlighters.insert(id.to_string(), b.clone());
                 b
             }
         };
@@ -1343,7 +1380,7 @@ impl<'a> Builder<'a> {
         source.set_text(code);
         let (s, e) = source.bounds();
         source.ensure_highlight(&s, &e);
-        let buffer = &self.flow.buffer;
+        let buffer = &self.buffer;
         let mut it = source.start_iter();
         while !it.is_end() {
             let mut next = it;

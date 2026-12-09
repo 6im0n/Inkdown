@@ -560,7 +560,12 @@ struct Tab {
 impl Tab {
     fn new(blocks: bool) -> Rc<Self> {
         let buffer = sourceview5::Buffer::new(None);
-        buffer.set_language(sourceview5::LanguageManager::default().language("markdown").as_ref());
+        // Loading GtkSourceView's language list takes ~70 ms: do it after the first paint.
+        glib::idle_add_local_once(glib::clone!(
+            #[weak]
+            buffer,
+            move || buffer.set_language(sourceview5::LanguageManager::default().language("markdown").as_ref())
+        ));
         let editor = sourceview5::View::builder()
             .buffer(&buffer)
             .monospace(true)
