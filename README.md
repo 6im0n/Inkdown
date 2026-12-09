@@ -17,6 +17,7 @@ cargo build --release
 ```bash
 cargo install --path .
 cp data/inkdown.desktop ~/.local/share/applications/
+install -Dm644 data/icons/hicolor/scalable/apps/dev.inkdown.Inkdown.svg -t ~/.local/share/icons/hicolor/scalable/apps/
 xdg-mime default inkdown.desktop text/markdown   # optional: make it the default
 ```
 
