@@ -444,7 +444,7 @@ impl Window {
                     .application_name("Inkdown")
                     .application_icon(APP_ID)
                     .version(env!("CARGO_PKG_VERSION"))
-                    .comments("GNOME-style lightweight Markdown rich viewer")
+                    .website("https://github.com/6im0n/Inkdown")
                     .build()
                     .present(Some(&w.window));
             }),

@@ -3,7 +3,10 @@
 Versions follow [semantic versioning](https://semver.org). While the version starts with
 0, any release may change behaviour.
 
-## Unreleased
+## 0.1.1 – 2026-12-09
+
+- About: link to the GitHub repository instead of a Details page.
+- Every commit is now a patch version.
 
 ## 0.1.0 – 2026-12-09
 

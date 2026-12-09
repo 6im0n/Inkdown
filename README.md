@@ -141,6 +141,6 @@ then costs 64 ms of CPU per frame instead of 7 ms.
 ## Releases
 
 `inkdown --version` and **About Inkdown** in the main menu show the version, which comes
-from `Cargo.toml`. [CHANGELOG.md](CHANGELOG.md) lists what changed in each release. To make
-a release: bump `version` in `Cargo.toml`, move the "Unreleased" notes in the changelog under
-the new version, commit, then tag it (`git tag v0.2.0`).
+from `Cargo.toml`. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version. Every
+commit is a patch version (0.1.1, 0.1.2…): it bumps `version` in `Cargo.toml`, adds its line
+to the changelog and is tagged (`git tag v0.1.2`). A minor version (0.2.0) marks a bigger step.
