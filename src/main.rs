@@ -131,7 +131,8 @@ fn main() -> glib::ExitCode {
         theme::install(&display);
         theme::set(&settings.theme);
         let quit = gio::ActionEntry::builder("quit")
-            .activate(|app: &adw::Application, _, _| app.quit())
+            // Close each window rather than app.quit(), which skips saving the tabs' last edits.
+            .activate(|app: &adw::Application, _, _| app.windows().iter().for_each(|w| w.close()))
             .build();
         app.add_action_entries([quit]);
         for (action, keys) in [
@@ -143,32 +144,369 @@ fn main() -> glib::ExitCode {
             ("win.find-next", &["<Ctrl>g"]),
             ("win.find-prev", &["<Ctrl><Shift>g"]),
             ("win.outline", &["F9"]),
-            ("win.open", &["<Ctrl>o"]),
+            ("win.open", &["<Ctrl>o", "<Ctrl>t"]),
             ("win.save", &["<Ctrl>s"]),
             ("win.preferences", &["<Ctrl>comma"]),
-            ("window.close", &["<Ctrl>w"]),
+            ("win.close-tab", &["<Ctrl>w"]),
             ("app.quit", &["<Ctrl>q"]),
         ] {
             app.set_accels_for_action(action, keys);
         }
     });
-    app.connect_activate(move |app| Win::new(app, blocks).window.present());
+    app.connect_activate(move |app| {
+        let win = Window::new(app, blocks);
+        win.add_tab();
+        win.window.present();
+    });
+    // Files from the command line, or from a second `inkdown FILE` while one is running.
     app.connect_open(move |app, files, _| {
-        for file in files {
-            let win = Win::new(app, blocks);
-            win.open(file.clone());
-            win.window.present();
-        }
+        let win = app.active_window().and_then(|w| Window::of(&w)).unwrap_or_else(|| Window::new(app, blocks));
+        win.open_files(files);
+        win.window.present();
     });
     app.run()
 }
 
-struct Win {
+thread_local! {
+    /// The only strong references to windows and tabs; they leave when they close.
+    static WINDOWS: RefCell<Vec<Rc<Window>>> = RefCell::default();
+    /// Global, not per window: a tab dragged to another window keeps its state.
+    static TABS: RefCell<Vec<Rc<Tab>>> = RefCell::default();
+}
+
+/// The tab whose page child is `child`.
+fn tab_of(child: &gtk::Widget) -> Option<Rc<Tab>> {
+    TABS.with_borrow(|tabs| tabs.iter().find(|t| t.root.upcast_ref::<gtk::Widget>() == child).cloned())
+}
+
+/// A window: the header bar and the tabs. Its actions go to the selected tab.
+struct Window {
     window: adw::ApplicationWindow,
     title: adw::WindowTitle,
-    stack: gtk::Stack,
     modes: adw::ToggleGroup,
     outline_toggle: gtk::ToggleButton,
+    /// Ties the outline button to the selected tab's sidebar.
+    outline_binding: RefCell<Option<glib::Binding>>,
+    tab_view: adw::TabView,
+    blocks: bool,
+}
+
+impl Window {
+    fn new(app: &adw::Application, blocks: bool) -> Rc<Self> {
+        let modes = adw::ToggleGroup::new();
+        for (mode, label, key) in [(Mode::Rich, "Rich", 1), (Mode::Split, "Split", 2), (Mode::Text, "Text", 3)] {
+            modes.add(
+                adw::Toggle::builder()
+                    .name(mode.name())
+                    .label(label)
+                    .tooltip(format!("{label} (Ctrl+{key})"))
+                    .build(),
+            );
+        }
+        modes.set_active_name(Some(Mode::Rich.name()));
+
+        let outline_toggle = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text("Outline (F9)")
+            .build();
+
+        let title = adw::WindowTitle::new("Inkdown", "");
+        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        header.pack_start(&outline_toggle);
+        header.pack_start(
+            &gtk::Button::builder()
+                .icon_name("tab-new-symbolic")
+                .tooltip_text("Open in New Tab (Ctrl+T)")
+                .action_name("win.open")
+                .build(),
+        );
+        let menu = gio::Menu::new();
+        menu.append(Some("Preferences"), Some("win.preferences"));
+        header.pack_end(
+            &gtk::MenuButton::builder()
+                .icon_name("open-menu-symbolic")
+                .tooltip_text("Main Menu")
+                .menu_model(&menu)
+                .primary(true)
+                .build(),
+        );
+        header.pack_end(&modes);
+
+        let tab_view = adw::TabView::new();
+        // The editor needs these for start/end of text.
+        tab_view.remove_shortcuts(
+            adw::TabViewShortcuts::CONTROL_HOME
+                | adw::TabViewShortcuts::CONTROL_END
+                | adw::TabViewShortcuts::CONTROL_SHIFT_HOME
+                | adw::TabViewShortcuts::CONTROL_SHIFT_END,
+        );
+        let tab_bar = adw::TabBar::builder().view(&tab_view).build();
+        let toolbar = adw::ToolbarView::builder().content(&tab_view).build();
+        toolbar.add_top_bar(&header);
+        toolbar.add_top_bar(&tab_bar);
+
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("Inkdown")
+            .default_width(1100)
+            .default_height(800)
+            .content(&toolbar)
+            .build();
+
+        let win = Rc::new(Window {
+            window,
+            title,
+            modes,
+            outline_toggle,
+            outline_binding: RefCell::default(),
+            tab_view,
+            blocks,
+        });
+        WINDOWS.with_borrow_mut(|w| w.push(win.clone()));
+        win.connect_signals();
+        win.add_actions();
+        win
+    }
+
+    fn of(window: &gtk::Window) -> Option<Rc<Self>> {
+        WINDOWS.with_borrow(|w| w.iter().find(|w| w.window.upcast_ref::<gtk::Window>() == window).cloned())
+    }
+
+    /// The selected tab.
+    fn tab(&self) -> Option<Rc<Tab>> {
+        tab_of(&self.tab_view.selected_page()?.child())
+    }
+
+    fn tabs(&self) -> Vec<Rc<Tab>> {
+        (0..self.tab_view.n_pages()).filter_map(|i| tab_of(&self.tab_view.nth_page(i).child())).collect()
+    }
+
+    fn connect_signals(self: &Rc<Self>) {
+        self.modes.connect_active_name_notify(glib::clone!(
+            #[weak(rename_to = win)]
+            self,
+            move |modes| {
+                let mode = modes.active_name().and_then(|n| Mode::from_name(&n));
+                if let (Some(tab), Some(mode)) = (win.tab(), mode)
+                    && tab.mode.get() != mode
+                {
+                    tab.set_mode(mode);
+                }
+            }
+        ));
+        self.tab_view.connect_selected_page_notify(glib::clone!(
+            #[weak(rename_to = win)]
+            self,
+            move |_| win.tab_switched()
+        ));
+        // Opened here or dragged in from another window.
+        self.tab_view.connect_page_attached(glib::clone!(
+            #[weak(rename_to = win)]
+            self,
+            move |_, page, _| {
+                if let Some(tab) = tab_of(&page.child()) {
+                    tab.window.replace(Rc::downgrade(&win));
+                }
+            }
+        ));
+        // The last tab was closed or dragged away: the window goes too.
+        self.tab_view.connect_page_detached(glib::clone!(
+            #[weak(rename_to = win)]
+            self,
+            move |view, _, _| {
+                if view.n_pages() == 0 {
+                    win.window.close();
+                }
+            }
+        ));
+        self.tab_view.connect_close_page(|view, page| {
+            let tab = tab_of(&page.child());
+            let closing = tab.as_ref().is_none_or(|t| t.flush());
+            if closing && let Some(tab) = tab {
+                tab.release();
+            }
+            view.close_page_finish(page, closing);
+            glib::Propagation::Stop
+        });
+        // A tab dropped outside every window opens in a new one. Not connect_create_window:
+        // that binding returns a borrowed view that GTK then unrefs, freeing it too early.
+        self.tab_view.connect_closure(
+            "create-window",
+            false,
+            glib::closure_local!(
+                #[weak(rename_to = win)]
+                self,
+                #[upgrade_or_default]
+                move |_: adw::TabView| -> Option<adw::TabView> {
+                    let app = win.window.application()?.downcast::<adw::Application>().ok()?;
+                    let new = Window::new(&app, win.blocks);
+                    new.window.present();
+                    Some(new.tab_view.clone())
+                }
+            ),
+        );
+        self.window.connect_close_request(glib::clone!(
+            #[weak(rename_to = win)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_| {
+                let tabs = win.tabs();
+                if let Some(unsaved) = tabs.iter().find(|t| !t.flush()) {
+                    if let Some(page) = unsaved.page() {
+                        win.tab_view.set_selected_page(&page);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                tabs.iter().for_each(|t| t.release());
+                WINDOWS.with_borrow_mut(|w| w.retain(|w| !Rc::ptr_eq(w, &win)));
+                glib::Propagation::Proceed
+            }
+        ));
+    }
+
+    fn add_actions(self: &Rc<Self>) {
+        let tab_action = |name: &str, f: fn(&Rc<Tab>)| {
+            let weak = Rc::downgrade(self);
+            gio::ActionEntry::<adw::ApplicationWindow>::builder(name)
+                .activate(move |_, _, _| {
+                    if let Some(tab) = weak.upgrade().and_then(|w| w.tab()) {
+                        f(&tab)
+                    }
+                })
+                .build()
+        };
+        let win_action = |name: &str, f: fn(&Rc<Window>)| {
+            let weak = Rc::downgrade(self);
+            gio::ActionEntry::<adw::ApplicationWindow>::builder(name)
+                .activate(move |_, _, _| {
+                    if let Some(win) = weak.upgrade() {
+                        f(&win)
+                    }
+                })
+                .build()
+        };
+        let weak = Rc::downgrade(self);
+        let mode = gio::ActionEntry::<adw::ApplicationWindow>::builder("mode")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .activate(move |_, _, param| {
+                if let (Some(win), Some(name)) = (weak.upgrade(), param.and_then(|p| p.str())) {
+                    win.modes.set_active_name(Some(name));
+                }
+            })
+            .build();
+        self.window.add_action_entries([
+            mode,
+            tab_action("find", |t| t.search.open(false)),
+            tab_action("replace", |t| t.search.open(true)),
+            tab_action("find-next", |t| t.search.next()),
+            tab_action("find-prev", |t| t.search.prev()),
+            tab_action("save", |t| t.save_now()),
+            win_action("outline", |w| w.outline_toggle.set_active(!w.outline_toggle.is_active())),
+            win_action("open", |w| w.open_dialog()),
+            win_action("close-tab", |w| {
+                if let Some(page) = w.tab_view.selected_page() {
+                    w.tab_view.close_page(&page);
+                }
+            }),
+            win_action("preferences", |w| settings::present(&w.window)),
+            // Sent to every window by Preferences when the theme changes.
+            win_action("restyle", |w| w.tabs().iter().for_each(|t| t.apply_theme())),
+        ]);
+    }
+
+    /// Point the header at the selected tab.
+    fn tab_switched(&self) {
+        let Some(tab) = self.tab() else { return };
+        if let Some(binding) = self.outline_binding.take() {
+            binding.unbind();
+        }
+        let binding = tab
+            .split_view
+            .bind_property("show-sidebar", &self.outline_toggle, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        self.outline_binding.replace(Some(binding));
+        self.modes.set_active_name(Some(tab.mode.get().name()));
+        self.refresh_title();
+    }
+
+    fn refresh_title(&self) {
+        let Some(tab) = self.tab() else { return };
+        let (title, folder) = tab.label().unwrap_or_else(|| ("Inkdown".into(), String::new()));
+        self.title.set_title(&title);
+        self.title.set_subtitle(&folder);
+        self.window.set_title(Some(&title));
+    }
+
+    fn add_tab(self: &Rc<Self>) -> Rc<Tab> {
+        let tab = Tab::new(self.blocks);
+        TABS.with_borrow_mut(|t| t.push(tab.clone()));
+        let page = self.tab_view.append(&tab.root);
+        page.set_title("New Tab");
+        self.tab_view.set_selected_page(&page);
+        // Focus the page now that it is in the window.
+        tab.set_mode(tab.mode.get());
+        tab
+    }
+
+    /// Open each file in a tab: one already open is selected, an empty selected tab is reused.
+    fn open_files(self: &Rc<Self>, files: &[gio::File]) {
+        for file in files {
+            let open = TABS.with_borrow(|tabs| {
+                tabs.iter().find(|t| t.file.borrow().as_ref().is_some_and(|f| f.equal(file))).cloned()
+            });
+            if let Some(tab) = open {
+                tab.select();
+                continue;
+            }
+            let tab = match self.tab() {
+                Some(tab) if tab.file.borrow().is_none() => tab,
+                _ => self.add_tab(),
+            };
+            tab.open(file.clone());
+        }
+    }
+
+    fn open_dialog(self: &Rc<Self>) {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Markdown"));
+        filter.add_mime_type("text/markdown");
+        for suffix in ["md", "markdown", "mdx", "txt"] {
+            filter.add_suffix(suffix);
+        }
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        gtk::FileDialog::builder()
+            .title("Open Markdown Files")
+            .filters(&filters)
+            .build()
+            .open_multiple(
+                Some(&self.window),
+                gio::Cancellable::NONE,
+                glib::clone!(
+                    #[weak(rename_to = win)]
+                    self,
+                    move |result| {
+                        if let Ok(files) = result {
+                            let files: Vec<gio::File> = files.iter::<gio::File>().filter_map(Result::ok).collect();
+                            win.open_files(&files);
+                        }
+                    }
+                ),
+            );
+    }
+}
+
+/// One open file: editor, rich view, outline, search, autosave and live reload.
+struct Tab {
+    /// The page's child in the window's tab view.
+    root: gtk::Box,
+    /// The window showing the tab; changes when the tab is dragged to another window.
+    window: RefCell<std::rc::Weak<Window>>,
+    stack: gtk::Stack,
+    split_view: adw::OverlaySplitView,
     outline: gtk::ListBox,
     /// (level, text) the outline rows show; rebuilding hundreds of rows per keystroke is slow.
     outline_items: RefCell<Vec<(u8, String)>>,
@@ -191,8 +529,8 @@ struct Win {
     disk_timer: RefCell<Option<glib::SourceId>>,
 }
 
-impl Win {
-    fn new(app: &adw::Application, blocks: bool) -> Rc<Self> {
+impl Tab {
+    fn new(blocks: bool) -> Rc<Self> {
         let buffer = sourceview5::Buffer::new(None);
         buffer.set_language(sourceview5::LanguageManager::default().language("markdown").as_ref());
         let editor = sourceview5::View::builder()
@@ -210,6 +548,7 @@ impl Win {
         let editor_scroll = gtk::ScrolledWindow::builder().child(&editor).hexpand(true).build();
 
         let toasts = adw::ToastOverlay::new();
+        toasts.set_vexpand(true);
         let preview_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .hexpand(true)
@@ -292,50 +631,6 @@ impl Win {
         stack.add_named(&empty, Some("empty"));
         stack.add_named(&split_view, Some("doc"));
 
-        let modes = adw::ToggleGroup::new();
-        for (mode, label, key) in [(Mode::Rich, "Rich", 1), (Mode::Split, "Split", 2), (Mode::Text, "Text", 3)] {
-            modes.add(
-                adw::Toggle::builder()
-                    .name(mode.name())
-                    .label(label)
-                    .tooltip(format!("{label} (Ctrl+{key})"))
-                    .build(),
-            );
-        }
-        modes.set_active_name(Some(Mode::Rich.name()));
-
-        let outline_toggle = gtk::ToggleButton::builder()
-            .icon_name("sidebar-show-symbolic")
-            .tooltip_text("Outline (F9)")
-            .build();
-        outline_toggle
-            .bind_property("active", &split_view, "show-sidebar")
-            .bidirectional()
-            .sync_create()
-            .build();
-
-        let title = adw::WindowTitle::new("Inkdown", "");
-        let header = adw::HeaderBar::builder().title_widget(&title).build();
-        header.pack_start(&outline_toggle);
-        header.pack_start(
-            &gtk::Button::builder()
-                .icon_name("document-open-symbolic")
-                .tooltip_text("Open (Ctrl+O)")
-                .action_name("win.open")
-                .build(),
-        );
-        let menu = gio::Menu::new();
-        menu.append(Some("Preferences"), Some("win.preferences"));
-        header.pack_end(
-            &gtk::MenuButton::builder()
-                .icon_name("open-menu-symbolic")
-                .tooltip_text("Main Menu")
-                .menu_model(&menu)
-                .primary(true)
-                .build(),
-        );
-        header.pack_end(&modes);
-
         let banner = adw::Banner::builder()
             .title("The file changed on disk while you were editing. Reload it, or press Ctrl+S to keep your version.")
             .button_label("Reload")
@@ -351,24 +646,15 @@ impl Win {
         let content = gtk::Overlay::builder().child(&stack).build();
         content.add_overlay(&search.bar);
         toasts.set_child(Some(&content));
-        let toolbar = adw::ToolbarView::builder().content(&toasts).build();
-        toolbar.add_top_bar(&header);
-        toolbar.add_top_bar(&banner);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&banner);
+        root.append(&toasts);
 
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title("Inkdown")
-            .default_width(1100)
-            .default_height(800)
-            .content(&toolbar)
-            .build();
-
-        let win = Rc::new(Win {
-            window,
-            title,
+        let tab = Rc::new(Tab {
+            root,
+            window: RefCell::default(),
             stack,
-            modes,
-            outline_toggle,
+            split_view,
             outline,
             outline_items: RefCell::default(),
             paned,
@@ -388,133 +674,102 @@ impl Win {
             save_timer: RefCell::default(),
             disk_timer: RefCell::default(),
         });
-        win.connect_signals();
-        win.add_actions();
-        win.apply_theme();
-        win.set_mode(Mode::Rich);
-        win
+        tab.connect_signals();
+        tab.apply_theme();
+        tab
     }
 
     fn connect_signals(self: &Rc<Self>) {
         self.buffer.connect_changed(glib::clone!(
-            #[weak(rename_to = win)]
+            #[weak(rename_to = tab)]
             self,
             move |_| {
-                win.debounce(|w| &w.render_timer, RENDER_DELAY_MS, |w| w.render());
-                win.debounce(|w| &w.save_timer, AUTOSAVE_DELAY_MS, |w| w.sync());
+                tab.debounce(|t| &t.render_timer, RENDER_DELAY_MS, |t| t.render());
+                tab.debounce(|t| &t.save_timer, AUTOSAVE_DELAY_MS, |t| t.sync());
             }
         ));
         self.buffer.connect_modified_changed(glib::clone!(
-            #[weak(rename_to = win)]
+            #[weak(rename_to = tab)]
             self,
-            move |_| win.update_title()
-        ));
-        self.modes.connect_active_name_notify(glib::clone!(
-            #[weak(rename_to = win)]
-            self,
-            move |modes| {
-                if let Some(mode) = modes.active_name().and_then(|n| Mode::from_name(&n)) {
-                    win.set_mode(mode);
-                }
-            }
+            move |_| tab.update_title()
         ));
         self.outline.connect_row_activated(glib::clone!(
-            #[weak(rename_to = win)]
+            #[weak(rename_to = tab)]
             self,
-            move |_, row| win.go_to_heading(row.index() as usize)
+            move |_, row| tab.go_to_heading(row.index() as usize)
         ));
         self.banner.connect_button_clicked(glib::clone!(
-            #[weak(rename_to = win)]
+            #[weak(rename_to = tab)]
             self,
-            move |_| win.reload_from_disk()
+            move |_| tab.reload_from_disk()
         ));
         adw::StyleManager::default().connect_dark_notify(glib::clone!(
-            #[weak(rename_to = win)]
+            #[weak(rename_to = tab)]
             self,
-            move |_| win.apply_theme()
+            move |_| tab.apply_theme()
         ));
-        self.window.connect_scale_factor_notify(glib::clone!(
-            #[weak(rename_to = win)]
+        self.root.connect_scale_factor_notify(glib::clone!(
+            #[weak(rename_to = tab)]
             self,
             move |_| {
-                win.rich.reset();
-                win.render();
-            }
-        ));
-        // The only strong reference: the window keeps its Win alive, and GTK drops this
-        // handler (and so the Win) when the window is destroyed. Every other handler is weak.
-        self.window.connect_close_request(glib::clone!(
-            #[strong(rename_to = win)]
-            self,
-            move |_| {
-                if win.buffer.is_modified() {
-                    win.sync();
-                }
-                if win.buffer.is_modified() {
-                    // Never drop unsaved edits silently: the banner explains how to resolve.
-                    win.banner.set_revealed(true);
-                    win.toast("Unsaved changes: reload or press Ctrl+S, then close again");
-                    return glib::Propagation::Stop;
-                }
-                if let Some(monitor) = win.monitor.take() {
-                    monitor.cancel();
-                }
-                glib::Propagation::Proceed
+                tab.rich.reset();
+                tab.render();
             }
         ));
     }
 
-    fn add_actions(self: &Rc<Self>) {
-        let action = |name: &str, f: fn(&Rc<Win>)| {
-            let weak = Rc::downgrade(self);
-            gio::ActionEntry::<adw::ApplicationWindow>::builder(name)
-                .activate(move |_, _, _| {
-                    if let Some(win) = weak.upgrade() {
-                        f(&win)
-                    }
-                })
-                .build()
-        };
-        let weak = Rc::downgrade(self);
-        let mode = gio::ActionEntry::<adw::ApplicationWindow>::builder("mode")
-            .parameter_type(Some(glib::VariantTy::STRING))
-            .activate(move |_, _, param| {
-                if let (Some(win), Some(name)) = (weak.upgrade(), param.and_then(|p| p.str())) {
-                    win.modes.set_active_name(Some(name));
-                }
-            })
-            .build();
-        self.window.add_action_entries([
-            mode,
-            action("find", |w| w.search.open(false)),
-            action("replace", |w| w.search.open(true)),
-            action("find-next", |w| w.search.next()),
-            action("find-prev", |w| w.search.prev()),
-            action("outline", |w| w.outline_toggle.set_active(!w.outline_toggle.is_active())),
-            action("open", |w| w.open_dialog()),
-            action("save", |w| w.save_now()),
-            action("preferences", |w| settings::present(&w.window)),
-            // Sent to every window by Preferences when the theme changes.
-            action("restyle", |w| w.apply_theme()),
-        ]);
+    /// Save pending edits now; false, with the banner shown, when they can't be saved.
+    fn flush(self: &Rc<Self>) -> bool {
+        if self.buffer.is_modified() {
+            self.sync();
+        }
+        if self.buffer.is_modified() {
+            // Never drop unsaved edits silently: the banner explains how to resolve.
+            self.banner.set_revealed(true);
+            self.toast("Unsaved changes: reload or press Ctrl+S, then close again");
+            return false;
+        }
+        true
+    }
+
+    /// The tab is closing: stop watching the file and drop the last strong reference.
+    fn release(self: &Rc<Self>) {
+        if let Some(monitor) = self.monitor.take() {
+            monitor.cancel();
+        }
+        TABS.with_borrow_mut(|tabs| tabs.retain(|t| !Rc::ptr_eq(t, self)));
+    }
+
+    fn page(&self) -> Option<adw::TabPage> {
+        let win = self.window.borrow().upgrade()?;
+        let page = win.tab_view.page(&self.root);
+        Some(page)
+    }
+
+    /// Bring this tab to the front of its window.
+    fn select(&self) {
+        if let (Some(win), Some(page)) = (self.window.borrow().upgrade(), self.page()) {
+            win.tab_view.set_selected_page(&page);
+            win.window.present();
+        }
     }
 
     /// Run `f` once, `ms` after the last call for the same `slot`.
     fn debounce(
         self: &Rc<Self>,
-        slot: fn(&Win) -> &RefCell<Option<glib::SourceId>>,
+        slot: fn(&Tab) -> &RefCell<Option<glib::SourceId>>,
         ms: u64,
-        f: fn(&Rc<Win>),
+        f: fn(&Rc<Tab>),
     ) {
         if let Some(id) = slot(self).take() {
             id.remove();
         }
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(Duration::from_millis(ms), move || {
-            if let Some(win) = weak.upgrade() {
+            if let Some(tab) = weak.upgrade() {
                 // The source is finishing; forget it so nobody removes it twice.
-                slot(&win).take();
-                f(&win);
+                slot(&tab).take();
+                f(&tab);
             }
         });
         slot(self).replace(Some(id));
@@ -573,7 +828,7 @@ impl Win {
         let env = render::Env {
             base_dir: self.base_dir(),
             dark: adw::StyleManager::default().is_dark(),
-            scale: self.window.scale_factor(),
+            scale: self.root.scale_factor(),
             on_run,
             on_link,
             on_task,
@@ -646,12 +901,15 @@ impl Win {
             if let Some(i) = index {
                 self.go_to_heading(i);
             }
-        } else if glib::Uri::peek_scheme(href).is_some() {
-            gtk::UriLauncher::new(href).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
+            return;
+        }
+        let parent = self.root.root().and_downcast::<gtk::Window>();
+        if glib::Uri::peek_scheme(href).is_some() {
+            gtk::UriLauncher::new(href).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {});
         } else if let Some(dir) = self.base_dir() {
             let path = dir.join(href.split('#').next().unwrap_or(href));
             gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
-                Some(&self.window),
+                parent.as_ref(),
                 gio::Cancellable::NONE,
                 |_| {},
             );
@@ -663,34 +921,6 @@ impl Win {
         self.buffer.set_style_scheme(sourceview5::StyleSchemeManager::default().scheme(scheme).as_ref());
         self.rich.reset();
         self.render();
-    }
-
-    fn open_dialog(self: &Rc<Self>) {
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Markdown"));
-        filter.add_mime_type("text/markdown");
-        for suffix in ["md", "markdown", "mdx", "txt"] {
-            filter.add_suffix(suffix);
-        }
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        gtk::FileDialog::builder()
-            .title("Open Markdown File")
-            .filters(&filters)
-            .build()
-            .open(
-                Some(&self.window),
-                gio::Cancellable::NONE,
-                glib::clone!(
-                    #[weak(rename_to = win)]
-                    self,
-                    move |result| {
-                        if let Ok(file) = result {
-                            win.open(file);
-                        }
-                    }
-                ),
-            );
     }
 
     fn open(self: &Rc<Self>, file: gio::File) {
@@ -822,15 +1052,25 @@ impl Win {
         }
     }
 
-    fn update_title(&self) {
-        let Some(file) = self.file.borrow().clone() else { return };
+    /// File name (with • when unsaved) and its folder; None before a file is open.
+    fn label(&self) -> Option<(String, String)> {
+        let file = self.file.borrow().clone()?;
         let name = file.basename().map(|p| p.display().to_string()).unwrap_or_default();
         let dirty = if self.buffer.is_modified() { " •" } else { "" };
-        self.title.set_title(&format!("{name}{dirty}"));
         let dir = file.parent().and_then(|p| p.path()).map(|p| p.display().to_string()).unwrap_or_default();
         let home = glib::home_dir().display().to_string();
-        self.title.set_subtitle(&dir.replacen(&home, "~", 1));
-        self.window.set_title(Some(&name));
+        Some((format!("{name}{dirty}"), dir.replacen(&home, "~", 1)))
+    }
+
+    fn update_title(&self) {
+        let Some((title, folder)) = self.label() else { return };
+        if let Some(page) = self.page() {
+            page.set_title(&title);
+            page.set_tooltip(&glib::markup_escape_text(&folder));
+        }
+        if let Some(win) = self.window.borrow().upgrade() {
+            win.refresh_title();
+        }
     }
 
     fn toast(&self, message: &str) {
