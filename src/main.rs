@@ -357,11 +357,11 @@ impl Win {
                 win.render();
             }
         ));
+        // The only strong reference: the window keeps its Win alive, and GTK drops this
+        // handler (and so the Win) when the window is destroyed. Every other handler is weak.
         self.window.connect_close_request(glib::clone!(
-            #[weak(rename_to = win)]
+            #[strong(rename_to = win)]
             self,
-            #[upgrade_or]
-            glib::Propagation::Proceed,
             move |_| {
                 if win.buffer.is_modified() {
                     win.sync();
