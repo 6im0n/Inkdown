@@ -5,6 +5,7 @@ mod flow;
 mod mermaid;
 mod render;
 mod search;
+mod session;
 mod settings;
 mod terminal;
 mod theme;
@@ -116,6 +117,7 @@ fn main() -> glib::ExitCode {
     bench::start();
     let settings = settings::load();
     let blocks = settings.blocks;
+    let restore = settings.restore_tabs;
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
@@ -144,7 +146,7 @@ fn main() -> glib::ExitCode {
         theme::set(&settings.theme);
         let quit = gio::ActionEntry::builder("quit")
             // Close each window rather than app.quit(), which skips saving the tabs' last edits.
-            .activate(|app: &adw::Application, _, _| app.windows().iter().for_each(|w| w.close()))
+            .activate(|app: &adw::Application, _, _| session::quit(app))
             .build();
         app.add_action_entries([quit]);
         for (action, keys) in [
@@ -164,12 +166,20 @@ fn main() -> glib::ExitCode {
         }
     });
     app.connect_activate(move |app| {
+        // Only at start: a second `inkdown` while this one runs just adds an empty window.
+        if restore && app.windows().is_empty() && session::restore(app, blocks) {
+            return;
+        }
         let win = Window::new(app, blocks);
         win.add_tab();
         win.window.present();
     });
     // Files from the command line, or from a second `inkdown FILE` while one is running.
     app.connect_open(move |app, files, _| {
+        // At start, the files join the tabs from last time.
+        if restore && app.windows().is_empty() {
+            session::restore(app, blocks);
+        }
         let win = app.active_window().and_then(|w| Window::of(&w)).unwrap_or_else(|| Window::new(app, blocks));
         win.open_files(files);
         win.window.present();
@@ -414,6 +424,7 @@ impl Window {
                     }
                     return glib::Propagation::Stop;
                 }
+                session::window_closing();
                 tabs.iter().for_each(|t| t.release());
                 WINDOWS.with_borrow_mut(|w| w.retain(|w| !Rc::ptr_eq(w, &win)));
                 glib::Propagation::Proceed

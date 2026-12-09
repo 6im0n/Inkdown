@@ -77,7 +77,8 @@ is already open just gets its tab selected. Drag a tab out of the window
 to give it a window of its own, or onto another window's tabs to move it there. Each tab
 keeps its own view mode, outline, search and undo history, and its edits are saved when
 you close it. New tabs open in Rich view; Preferences → **Default View** can make that
-Split or Text.
+Split or Text. When Inkdown starts, it reopens the tabs from last time, and a file you open
+is added to them; Preferences → **Reopen Tabs from Last Time** turns that off.
 
 ## Rich view
 

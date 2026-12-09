@@ -15,6 +15,8 @@ pub struct Settings {
     pub theme: String,
     /// The view a new tab opens in: "rich", "split" or "text".
     pub mode: String,
+    /// Reopen the tabs from last time when Inkdown starts.
+    pub restore_tabs: bool,
 }
 
 const MODES: [(&str, &str); 3] = [("rich", "Rich"), ("split", "Split"), ("text", "Text")];
@@ -31,6 +33,7 @@ pub fn load() -> Settings {
         blocks: kf.string(GROUP, "layout").is_ok_and(|v| v == "blocks"),
         theme: kf.string(GROUP, "theme").map(String::from).unwrap_or_else(|_| "GitHub".into()),
         mode: kf.string(GROUP, "mode").map(String::from).unwrap_or_else(|_| "rich".into()),
+        restore_tabs: kf.boolean(GROUP, "restore-tabs").unwrap_or(true),
     }
 }
 
@@ -40,6 +43,7 @@ impl Settings {
         kf.set_string(GROUP, "layout", if self.blocks { "blocks" } else { "continuous" });
         kf.set_string(GROUP, "theme", &self.theme);
         kf.set_string(GROUP, "mode", &self.mode);
+        kf.set_boolean(GROUP, "restore-tabs", self.restore_tabs);
         std::fs::create_dir_all(path().parent().expect("has a parent")).map_err(|e| e.to_string())?;
         kf.save_to_file(path()).map_err(|e| e.to_string())
     }
@@ -81,8 +85,18 @@ pub fn present(parent: &adw::ApplicationWindow) {
         #[weak] dialog,
         move |row| saved(&dialog, &|s| s.mode = MODES[row.selected() as usize].0.into())
     ));
+    let restore = adw::SwitchRow::builder()
+        .title("Reopen Tabs from Last Time")
+        .subtitle("Files you open are added to them")
+        .active(load().restore_tabs)
+        .build();
+    restore.connect_active_notify(glib::clone!(
+        #[weak] dialog,
+        move |row| saved(&dialog, &|s| s.restore_tabs = row.is_active())
+    ));
     let opening = adw::PreferencesGroup::builder().title("Opening").build();
     opening.add(&mode);
+    opening.add(&restore);
     page.add(&opening);
 
     let view = adw::PreferencesGroup::builder().title("Rich View").build();

@@ -43,7 +43,8 @@ cp assets/samples/demo.md "$work/small.md"
 for _ in $(seq 35); do cat assets/samples/demo.md; done >"$work/big.md"
 for layout in continuous blocks; do
     mkdir -p "$work/$layout/inkdown"
-    printf '[View]\nlayout=%s\n' $layout >"$work/$layout/inkdown/settings.ini"
+    # restore-tabs off: a run must never reopen the user's own tabs from last time.
+    printf '[View]\nlayout=%s\nrestore-tabs=false\n' $layout >"$work/$layout/inkdown/settings.ini"
 done
 
 runs=""
