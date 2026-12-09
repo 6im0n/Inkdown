@@ -2,7 +2,7 @@
 %global debug_package %{nil}
 
 Name:           inkdown
-Version:        0.1.7
+Version:        0.1.8
 Release:        1%{?dist}
 Summary:        Lightweight Markdown viewer and editor for GNOME
 License:        MIT

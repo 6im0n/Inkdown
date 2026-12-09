@@ -3,6 +3,11 @@
 Versions follow [semantic versioning](https://semver.org). While the version starts with
 0, any release may change behaviour.
 
+## 0.1.8 – 2026-12-09
+
+- Mouse-wheel scrolling glides to its target with a light ease-out instead of jumping, in the
+  rich view and the editor. Touchpads keep GTK's own kinetic scrolling.
+
 ## 0.1.7 – 2026-12-09
 
 - MIT license.
