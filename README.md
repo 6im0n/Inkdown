@@ -182,6 +182,17 @@ each one. Every commit that changes the app is a patch version (0.1.1, 0.1.2…)
 Commits that only touch documentation keep the version. A minor version (0.2.0) marks a
 bigger step.
 
+## Screenshots
+
+![Rich view with coloured alerts and syntax-coloured code, Sepia theme in light mode](assets/screenshot/rich-view.png)
+
+*Rich view, Sepia theme in light mode: alerts and syntax-coloured code.*
+
+![Split view with tabs, the outline sidebar and Mermaid diagrams, Sepia theme in dark mode](assets/screenshot/split-view.png)
+
+*Split view, Sepia theme in dark mode: tabs, outline sidebar (F9), and Mermaid diagrams
+drawn next to their source.*
+
 ## Features
 
 ### Rendering
