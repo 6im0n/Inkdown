@@ -20,7 +20,7 @@ cargo build --release
 
 ```bash
 cargo install --path .
-cp data/inkdown.desktop ~/.local/share/applications/
+cp assets/inkdown.desktop ~/.local/share/applications/
 install -Dm644 assets/logo-128.png ~/.local/share/icons/hicolor/128x128/apps/dev.inkdown.Inkdown.png
 xdg-mime default inkdown.desktop text/markdown   # optional: make it the default
 ```
@@ -94,7 +94,7 @@ a hidden headless GNOME session (nothing opens on screen). It needs `mutter`, an
 compare with CPU rendering.
 
 Results on a Ryzen 7 3700X with an RTX 3080 (Vulkan renderer). The small file is
-`samples/demo.md` (147 lines); the big file is 35 copies of it (5,145 lines):
+`assets/samples/demo.md` (147 lines); the big file is 35 copies of it (5,145 lines):
 
 | | small | big |
 |---|---:|---:|

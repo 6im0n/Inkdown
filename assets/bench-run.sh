@@ -39,8 +39,8 @@ export BIN=target/bench/release/inkdown
 work=$(mktemp -d)
 # BENCH_KEEP=1 keeps the raw logs.
 [ -n "${BENCH_KEEP:-}" ] && echo "logs: $work" >&2 || trap 'rm -rf "$work"' EXIT
-cp samples/demo.md "$work/small.md"
-for _ in $(seq 35); do cat samples/demo.md; done >"$work/big.md"
+cp assets/samples/demo.md "$work/small.md"
+for _ in $(seq 35); do cat assets/samples/demo.md; done >"$work/big.md"
 for layout in continuous blocks; do
     mkdir -p "$work/$layout/inkdown"
     printf '[View]\nlayout=%s\n' $layout >"$work/$layout/inkdown/settings.ini"
@@ -72,8 +72,8 @@ startup() {
 lines=$(wc -l <"$work/big.md")
 printf '\nInkdown benchmark — %s, %s\n' "$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')" \
     "$(command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name --format=csv,noheader || echo 'GPU n/a')"
-printf 'small = samples/demo.md (%s lines), big = 35 copies (%s lines). Release binary: %s MiB.\n\n' \
-    "$(wc -l <samples/demo.md)" "$lines" "$(awk -v s=$size 'BEGIN {printf "%.1f", s / 1048576}')"
+printf 'small = assets/samples/demo.md (%s lines), big = 35 copies (%s lines). Release binary: %s MiB.\n\n' \
+    "$(wc -l <assets/samples/demo.md)" "$lines" "$(awk -v s=$size 'BEGIN {printf "%.1f", s / 1048576}')"
 row() { # label, key or function, then logs
     label=$1 kind=$2 key=$3
     printf '| %s |' "$label"
