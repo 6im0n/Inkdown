@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Inkdown
+Comment=View and edit Markdown files
+Exec=inkdown %F
+Icon=text-x-generic
+Terminal=false
+Categories=Utility;TextEditor;GTK;GNOME;
+MimeType=text/markdown;text/x-markdown;
+StartupNotify=true
+StartupWMClass=dev.inkdown.Inkdown
