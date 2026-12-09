@@ -46,6 +46,9 @@ The rich view is one continuous page: select across paragraphs, headings, lists 
 like in a browser. Ctrl+C copies the Markdown source of the selection, not the rendered
 text. A selection that starts at a heading or code block also copies its `#` or fences.
 
+Clicking a task list checkbox switches its `[ ]` / `[x]` in the file, and the change is
+saved like any other edit (Ctrl+Z in the editor undoes it).
+
 Preferences (menu button, or Ctrl+,) can switch the rich view to **Blocks**, the older
 layout where each element is its own widget and you copy whole blocks. Inkdown builds
 only one layout at startup, so the change applies after a restart.

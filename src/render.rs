@@ -1,4 +1,5 @@
 //! Markdown → GTK widget tree (GitHub look), with per-block widget reuse.
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -23,6 +24,8 @@ pub struct Env {
     pub on_run: Rc<dyn Fn(&str)>,
     /// A link was activated; gets the raw href (e.g. "#install", "https://…", "docs/a.md").
     pub on_link: Rc<dyn Fn(&str)>,
+    /// A task checkbox was clicked; gets the source byte offset of its `[ ]`/`[x]`.
+    pub on_task: Rc<dyn Fn(usize)>,
 }
 
 #[derive(Clone)]
@@ -52,6 +55,8 @@ struct CachedBlock {
     widget: gtk::Widget,
     /// (level, text, label) of each heading inside the block.
     headings: Vec<(u8, String, gtk::Widget)>,
+    /// Source byte where the block starts now, read by its task checkboxes.
+    start: Rc<Cell<usize>>,
 }
 
 impl Renderer {
@@ -70,6 +75,7 @@ impl Renderer {
                 Some(block) => block,
                 None => build(&events[evs], env, &mut self.textures),
             };
+            block.start.set(range.start);
             for (level, text, widget) in &block.headings {
                 self.headings.push(Heading {
                     level: *level,
@@ -195,8 +201,11 @@ fn build(
     textures: &mut HashMap<u64, gdk::Texture>,
 ) -> CachedBlock {
     let block = vbox("block", 8);
+    let base = events.first().map_or(0, |(_, r)| r.start);
     let mut b = Builder {
         env,
+        start: Rc::new(Cell::new(base)),
+        base,
         textures,
         stack: vec![block.clone()],
         markup: String::new(),
@@ -212,13 +221,13 @@ fn build(
         table: None,
         headings: Vec::new(),
     };
-    for (event, _) in events {
-        b.event(event);
+    for (event, range) in events {
+        b.event(event, range);
     }
     b.flush("p");
     // Blocks that render nothing (e.g. an HTML comment) shouldn't add a gap.
     block.set_visible(block.first_child().is_some());
-    CachedBlock { widget: block.upcast(), headings: b.headings }
+    CachedBlock { widget: block.upcast(), headings: b.headings, start: b.start }
 }
 
 struct Table {
@@ -231,6 +240,9 @@ struct Table {
 /// Turns one block's events into widgets.
 struct Builder<'a> {
     env: &'a Env,
+    start: Rc<Cell<usize>>,
+    /// Source byte where the block started when built; task offsets are relative to it.
+    base: usize,
     textures: &'a mut HashMap<u64, gdk::Texture>,
     /// Containers; the last one receives new widgets.
     stack: Vec<gtk::Box>,
@@ -254,7 +266,7 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn event(&mut self, event: &Event) {
+    fn event(&mut self, event: &Event, range: &Range<usize>) {
         if self.skip_alt && !matches!(event, Event::End(TagEnd::Image)) {
             if let Event::Text(t) = event {
                 self.alt.push_str(t);
@@ -298,12 +310,8 @@ impl Builder<'_> {
             }
             Event::TaskListMarker(checked) => {
                 if let Some((row, marker)) = self.marker.take() {
-                    let check = gtk::CheckButton::builder()
-                        .active(*checked)
-                        .sensitive(false)
-                        .valign(gtk::Align::Start)
-                        .build();
-                    check.add_css_class("task");
+                    let check = task_check(*checked, &self.start, range.start - self.base, self.env);
+                    check.set_valign(gtk::Align::Start);
                     row.remove(&marker);
                     row.prepend(&check);
                 }
@@ -607,6 +615,18 @@ fn vbox(class: &str, spacing: i32) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Vertical, spacing);
     class.split_whitespace().for_each(|c| b.add_css_class(c));
     b
+}
+
+/// A task list checkbox; a click asks the window to flip the marker `rel` bytes into the
+/// block, which starts at `start` in the current source.
+pub(crate) fn task_check(done: bool, start: &Rc<Cell<usize>>, rel: usize, env: &Env) -> gtk::CheckButton {
+    // No focus on click: the toggle re-renders the block, and a focused widget that is
+    // removed leaves GTK holding a stale focus pointer.
+    let check = gtk::CheckButton::builder().active(done).focus_on_click(false).build();
+    check.add_css_class("task");
+    let (start, on_task) = (start.clone(), env.on_task.clone());
+    check.connect_toggled(move |_| on_task(start.get() + rel));
+    check
 }
 
 fn label(markup: &str, class: &str, on_link: &Rc<dyn Fn(&str)>) -> gtk::Label {

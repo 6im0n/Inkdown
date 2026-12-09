@@ -564,12 +564,19 @@ impl Win {
                 win.follow_link(href);
             }
         });
+        let weak = Rc::downgrade(self);
+        let on_task = Rc::new(move |offset| {
+            if let Some(win) = weak.upgrade() {
+                win.toggle_task(offset);
+            }
+        });
         let env = render::Env {
             base_dir: self.base_dir(),
             dark: adw::StyleManager::default().is_dark(),
             scale: self.window.scale_factor(),
             on_run,
             on_link,
+            on_task,
         };
         self.rich.render(&self.text(), &env);
         self.rebuild_outline();
@@ -614,6 +621,23 @@ impl Win {
             self.buffer.place_cursor(&iter);
             self.editor.scroll_to_iter(&mut iter, 0.0, true, 0.0, 0.0);
         }
+    }
+
+    /// Flip the task marker at byte `offset` of the source between `[ ]` and `[x]` (undoable).
+    fn toggle_task(&self, offset: usize) {
+        let text = self.text();
+        let flipped = match text.get(offset..offset + 3) {
+            Some("[ ]") => "[x]",
+            Some("[x]" | "[X]") => "[ ]",
+            // The preview is a render behind the source; the pending render redraws it.
+            _ => return,
+        };
+        let at = text[..offset].chars().count() as i32;
+        self.buffer.begin_user_action();
+        let (mut s, mut e) = (self.buffer.iter_at_offset(at), self.buffer.iter_at_offset(at + 3));
+        self.buffer.delete(&mut s, &mut e);
+        self.buffer.insert(&mut s, flipped);
+        self.buffer.end_user_action();
     }
 
     fn follow_link(&self, href: &str) {

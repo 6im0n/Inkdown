@@ -380,6 +380,20 @@ struct Block {
     /// (level, text, rendered offset).
     headings: Vec<(u8, String, i32)>,
     links: Vec<(Range<i32>, String)>,
+    /// Source byte where the block starts now, read by its task checkboxes.
+    start: Rc<Cell<usize>>,
+    /// Widgets embedded at anchors in the block.
+    children: Vec<gtk::Widget>,
+}
+
+impl Block {
+    /// Unparent the embedded widgets before their text is deleted: deleting a widget under
+    /// the pointer makes GTK read the half-deleted buffer and crash.
+    fn remove_children(&self, view: &FlowView) {
+        for w in &self.children {
+            view.remove(w);
+        }
+    }
 }
 
 pub struct Flow {
@@ -476,6 +490,9 @@ impl Flow {
         let old_end = blocks.len() - suffix;
         let at_mark = |i: usize| blocks.get(i).map_or(self.buffer.end_iter(), |b| self.buffer.iter_at_mark(&b.mark));
         let (mut start, mut end) = (at_mark(prefix), at_mark(old_end));
+        for b in &blocks[prefix..old_end] {
+            b.remove_children(&self.view);
+        }
         self.buffer.delete(&mut start, &mut end);
         for b in blocks.drain(prefix..old_end) {
             self.buffer.delete_mark(&b.mark);
@@ -489,22 +506,25 @@ impl Flow {
             let mut b = Builder::new(self, env, src, &events[evs.clone()], range.start, iter);
             b.run();
             iter = b.iter;
-            fresh.push((at, *hash, b.map, b.headings, b.links));
+            fresh.push((at, *hash, b.map, b.headings, b.links, b.task_start, b.children));
         }
         // Marks go in last: right gravity would push a mark made earlier past later inserts.
         let fresh: Vec<Block> = fresh
             .into_iter()
-            .map(|(at, hash, map, headings, links)| Block {
+            .map(|(at, hash, map, headings, links, start, children)| Block {
                 hash,
                 mark: self.buffer.create_mark(None, &self.buffer.iter_at_offset(at), false),
                 map,
                 headings,
                 links,
+                start,
+                children,
             })
             .collect();
         blocks.splice(prefix..prefix, fresh);
         for (b, (_, range)) in blocks.iter_mut().zip(&split) {
             b.map.src = range.clone();
+            b.start.set(range.start);
         }
 
         let mut seen = HashSet::new();
@@ -522,10 +542,11 @@ impl Flow {
 
     /// Forget everything (theme, scale or file changed); the next render rebuilds it all.
     pub fn reset(&self) {
-        self.buffer.set_text("");
         for b in self.blocks.borrow_mut().drain(..) {
+            b.remove_children(&self.view);
             self.buffer.delete_mark(&b.mark);
         }
+        self.buffer.set_text("");
         let table = self.buffer.tag_table();
         for (_, tag) in self.tags.borrow_mut().drain() {
             table.remove(&tag);
@@ -702,7 +723,8 @@ enum Ctx {
 
 enum Marker {
     Text(String),
-    Task(bool),
+    /// Done, and the marker's source offset in the block.
+    Task(bool, usize),
 }
 
 fn alert(kind: BlockQuoteKind) -> (&'static str, &'static str) {
@@ -741,6 +763,9 @@ struct Builder<'a> {
     base: usize,
     /// Buffer offset where the block starts.
     start: i32,
+    /// Source byte where the block starts now, shared with its task checkboxes.
+    task_start: Rc<Cell<usize>>,
+    children: Vec<gtk::Widget>,
     iter: gtk::TextIter,
     map: Map,
     headings: Vec<(u8, String, i32)>,
@@ -780,6 +805,8 @@ impl<'a> Builder<'a> {
             events,
             base,
             start: iter.offset(),
+            task_start: Rc::new(Cell::new(base)),
+            children: Vec::new(),
             iter,
             map: Map::default(),
             headings: Vec::new(),
@@ -891,9 +918,8 @@ impl<'a> Builder<'a> {
         tags.extend([self.tag(T::Item(self.indent())), self.tag(T::Para)]);
         match marker {
             Marker::Text(m) => self.insert(&format!("{m}\t"), &tags),
-            Marker::Task(done) => {
-                let check = gtk::CheckButton::builder().active(done).sensitive(false).build();
-                check.add_css_class("task");
+            Marker::Task(done, rel) => {
+                let check = render::task_check(done, &self.task_start, rel, self.env);
                 self.anchor(check.upcast_ref(), &tags, false);
                 self.insert("\t", &tags);
             }
@@ -948,6 +974,7 @@ impl<'a> Builder<'a> {
             buffer.apply_tag(t, &start, &self.iter);
         }
         self.flow.view.add_child_at_anchor(&child, &anchor);
+        self.children.push(child);
     }
 
     /// A table or diagram on its own line, built by the block renderer.
@@ -1028,7 +1055,7 @@ impl<'a> Builder<'a> {
             }
             Event::TaskListMarker(done) => {
                 if self.marker.is_some() {
-                    self.marker = Some(Marker::Task(*done));
+                    self.marker = Some(Marker::Task(*done, range.start - self.base));
                 }
             }
             Event::InlineMath(t) | Event::DisplayMath(t) => self.put(t, range, false),
