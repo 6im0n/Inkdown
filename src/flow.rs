@@ -63,6 +63,7 @@ enum T {
     Rule(i32),
     Underline(i32),
     Right,
+    Center,
     /// Syntax colour copied from GtkSourceView: (foreground, weight, italic).
     Syntax(String, i32, bool),
 }
@@ -694,6 +695,7 @@ impl Flow {
                 b.build()
             }
             T::Right => b.justification(gtk::Justification::Right).build(),
+            T::Center => b.justification(gtk::Justification::Center).build(),
             T::Syntax(fg, weight, italic) => {
                 let b = if fg.is_empty() { b } else { b.foreground(fg) };
                 let b = if *weight != 400 { b.weight(*weight) } else { b };
@@ -1146,17 +1148,8 @@ impl<'a> Builder<'a> {
                 self.inline.push(self.tag(T::Link));
             }
             Tag::Image { dest_url, .. } => {
-                let local = match &self.env.base_dir {
-                    Some(dir) if !render::has_scheme(dest_url) => Some(dir.join(&**dest_url)),
-                    _ => None,
-                };
-                match local.filter(|p| p.is_file()) {
-                    Some(path) => {
-                        let picture = gtk::Picture::builder()
-                            .file(&gtk::gio::File::for_path(path))
-                            .can_shrink(true)
-                            .content_fit(gtk::ContentFit::ScaleDown)
-                            .build();
+                match render::local_picture(self.env, dest_url, None) {
+                    Some(picture) => {
                         self.open_line();
                         let at = self.offset();
                         let tags = self.text_tags();
@@ -1225,12 +1218,35 @@ impl<'a> Builder<'a> {
                 }
             }
             TagEnd::HtmlBlock => {
-                // shortcut: raw HTML isn't rendered, only its text is shown; a real HTML layout would need a webview.
-                let text = render::strip_html(&std::mem::take(&mut self.html));
-                if !text.is_empty() {
-                    self.put(&text, range, false);
+                // shortcut: only README idioms of raw HTML are drawn (see render::Html); other tags show as text.
+                let html = render::parse_html(&std::mem::take(&mut self.html));
+                if html.center {
+                    self.line.push(self.tag(T::Center));
+                }
+                for (src, width) in &html.images {
+                    if let Some(picture) = render::local_picture(self.env, src, *width) {
+                        self.open_line();
+                        let at = self.offset();
+                        let tags = self.text_tags();
+                        // A set width keeps its size request; anchors get their minimum size.
+                        self.anchor(picture.upcast_ref(), &tags, width.is_none());
+                        self.span(at, range, false);
+                        self.end_line();
+                    }
+                }
+                if !html.text.is_empty() {
+                    if let Some(level) = html.heading {
+                        self.line.push(self.tag(T::H(level)));
+                        if level <= 2 {
+                            self.line.push(self.tag(T::Underline(self.indent())));
+                        }
+                        self.open_line();
+                        self.headings.push((level, html.text.clone(), self.offset()));
+                    }
+                    self.put(&html.text, range, false);
                 }
                 self.block_end();
+                self.line.clear();
             }
             _ => {}
         }

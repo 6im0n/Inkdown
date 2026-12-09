@@ -350,15 +350,8 @@ impl Builder<'_> {
                 self.in_link = true;
             }
             Tag::Image { dest_url, .. } => {
-                let local = match &self.env.base_dir {
-                    Some(dir) if !has_scheme(dest_url) => Some(dir.join(&**dest_url)),
-                    _ => None,
-                };
-                match local.filter(|p| p.is_file()) {
-                    Some(path) => {
-                        let picture = gtk::Picture::for_filename(path);
-                        picture.set_can_shrink(true);
-                        picture.set_content_fit(gtk::ContentFit::ScaleDown);
+                match local_picture(self.env, dest_url, None) {
+                    Some(picture) => {
                         picture.set_halign(gtk::Align::Start);
                         self.pictures.push(picture);
                         self.skip_alt = true;
@@ -488,10 +481,26 @@ impl Builder<'_> {
                 }
             }
             TagEnd::HtmlBlock => {
-                // shortcut: raw HTML isn't rendered, only its text is shown; a real HTML layout would need a webview.
-                let text = strip_html(&std::mem::take(&mut self.html));
-                self.text(&text);
-                self.flush("p");
+                // shortcut: only README idioms of raw HTML are drawn (see Html); other tags show as text.
+                let html = parse_html(&std::mem::take(&mut self.html));
+                let align = if html.center { gtk::Align::Center } else { gtk::Align::Start };
+                for (src, width) in &html.images {
+                    if let Some(picture) = local_picture(self.env, src, *width) {
+                        picture.set_halign(align);
+                        self.append(&picture);
+                    }
+                }
+                self.text(&html.text);
+                let class = html.heading.map_or("p".to_string(), |l| format!("heading h{l}"));
+                if let Some(label) = self.flush(&class) {
+                    if html.center {
+                        label.set_xalign(0.5);
+                        label.set_justify(gtk::Justification::Center);
+                    }
+                    if let Some(level) = html.heading {
+                        self.headings.push((level, html.text.clone(), label.upcast()));
+                    }
+                }
             }
             TagEnd::TableHead | TagEnd::TableRow => {
                 if let Some(t) = &mut self.table {
@@ -724,6 +733,76 @@ pub(crate) fn is_br(tag: &str) -> bool {
     tag.trim_start_matches('<').trim_end_matches(['>', '/']).trim().eq_ignore_ascii_case("br")
 }
 
+/// What the rich view draws of a raw HTML block: the GitHub README idioms (`align="center"`,
+/// `<h1>`…`<h6>`, `<img src width>`) and the text. Other markup is dropped.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Html {
+    pub center: bool,
+    pub heading: Option<u8>,
+    /// (src, width in px) of each image.
+    pub images: Vec<(String, Option<i32>)>,
+    pub text: String,
+}
+
+pub(crate) fn parse_html(html: &str) -> Html {
+    let mut out = Html { center: false, heading: None, images: Vec::new(), text: strip_html(html) };
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        let Some(len) = rest[open..].find('>') else { break };
+        let tag = &rest[open + 1..open + len];
+        rest = &rest[open + len + 1..];
+        let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
+        out.center |= attr(tag, "align").is_some_and(|a| a.eq_ignore_ascii_case("center"));
+        if name == "img"
+            && let Some(src) = attr(tag, "src")
+        {
+            out.images.push((src, attr(tag, "width").and_then(|w| w.trim_end_matches("px").parse().ok())));
+        } else if out.heading.is_none() && name.len() == 2 && name.starts_with('h') {
+            out.heading = name[1..].parse().ok().filter(|l| (1..=6).contains(l));
+        }
+    }
+    out
+}
+
+/// The value of attribute `name` inside a tag (`img src="a.png" width=128`).
+fn attr(tag: &str, name: &str) -> Option<String> {
+    // ASCII lowercasing keeps byte offsets, so positions found in `lower` index `tag`.
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(name) {
+        let at = from + i;
+        from = at + name.len();
+        let after = lower[from..].trim_start();
+        if !lower[..at].ends_with(char::is_whitespace) || !after.starts_with('=') {
+            continue;
+        }
+        let value = tag[tag.len() - after.len() + 1..].trim_start();
+        return Some(match value.chars().next() {
+            Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or("").to_string(),
+            _ => value.split_whitespace().next().unwrap_or("").trim_end_matches('/').to_string(),
+        });
+    }
+    None
+}
+
+/// A local image, `src` relative to the document; `width` (px) fixes its size.
+pub(crate) fn local_picture(env: &Env, src: &str, width: Option<i32>) -> Option<gtk::Picture> {
+    let path = env.base_dir.as_ref()?.join(src);
+    if has_scheme(src) || !path.is_file() {
+        return None;
+    }
+    let picture = gtk::Picture::for_filename(&path);
+    picture.set_can_shrink(true);
+    picture.set_content_fit(gtk::ContentFit::ScaleDown);
+    let ratio = picture.paintable().map_or(0.0, |p| p.intrinsic_aspect_ratio());
+    if let Some(w) = width
+        && ratio > 0.0
+    {
+        picture.set_size_request(w, (f64::from(w) / ratio).round() as i32);
+    }
+    Some(picture)
+}
+
 /// Raw HTML block → its text: `<br>` becomes a newline, other tags go, blank lines go.
 pub(crate) fn strip_html(html: &str) -> String {
     let mut text = String::new();
@@ -747,6 +826,22 @@ mod tests {
     fn blocks(src: &str) -> Vec<&str> {
         let events: Vec<_> = Parser::new_ext(src, options()).into_offset_iter().collect();
         split_blocks(&events).into_iter().map(|(_, r)| src[r].trim_end()).collect()
+    }
+
+    #[test]
+    fn reads_readme_html() {
+        let logo = parse_html("<p align=\"center\">\n  <img src=\"assets/logo.svg\" width=\"128\" alt=\"Logo\">\n</p>\n");
+        assert_eq!(
+            logo,
+            Html { center: true, heading: None, images: vec![("assets/logo.svg".into(), Some(128))], text: String::new() }
+        );
+        let title = parse_html("<h1 ALIGN=center>Inkdown</h1>");
+        assert_eq!((title.center, title.heading, title.text.as_str()), (true, Some(1), "Inkdown"));
+        // Unquoted values, `px`, and attribute names inside other words.
+        let img = parse_html("<img data-src=x.png src=a/b.png width=64px/>");
+        assert_eq!(img.images, vec![("a/b.png".into(), Some(64))]);
+        let plain = parse_html("<details><summary>More</summary>text</details>");
+        assert_eq!((plain.center, plain.heading, plain.images.len()), (false, None, 0));
     }
 
     #[test]
