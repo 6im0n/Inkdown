@@ -2,7 +2,9 @@
   <img src="assets/inkdown-logo-light.svg" width="128" alt="Inkdown logo">
 </p>
 
-# Inkdown
+<h1 align="center">Inkdown</h1>
+
+<p align="center"><b>GNOME-style lightweight Markdown rich viewer</b></p>
 
 A fast Markdown viewer and editor for GNOME, written in Rust with GTK 4 and
 libadwaita. It renders natively, with no browser engine.
