@@ -1,0 +1,12 @@
+[package]
+name = "inkdown"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+adw = { version = "0.9.2", package = "libadwaita", features = ["v1_7"] }
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_20"] }
+merman = { version = "0.12.3", features = ["native-compact"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
+resvg = "0.51.0"
+sourceview5 = "0.11.3"
