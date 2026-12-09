@@ -3,6 +3,10 @@
 Versions follow [semantic versioning](https://semver.org). While the version starts with
 0, any release may change behaviour.
 
+## 0.1.2 – 2026-12-09
+
+- Esc closes find and replace from any of its fields or buttons, not only the Find field.
+
 ## 0.1.1 – 2026-12-09
 
 - About: link to the GitHub repository instead of a Details page.

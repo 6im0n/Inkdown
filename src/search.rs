@@ -173,6 +173,26 @@ impl Search {
         ));
         this.entry.add_controller(keys);
 
+        // GtkSearchBar only closes on Esc from the find entry; this covers the replace row and buttons.
+        let esc = gtk::EventControllerKey::new();
+        esc.connect_key_pressed(glib::clone!(
+            #[weak] this,
+            #[upgrade_or] glib::Propagation::Proceed,
+            move |_, key, _, _| {
+                if key != gdk::Key::Escape {
+                    return glib::Propagation::Proceed;
+                }
+                this.bar.set_search_mode(false);
+                if this.mode.get() == Mode::Rich {
+                    this.preview.grab_focus();
+                } else {
+                    this.editor.grab_focus();
+                }
+                glib::Propagation::Stop
+            }
+        ));
+        this.bar.add_controller(esc);
+
         this
     }
 
