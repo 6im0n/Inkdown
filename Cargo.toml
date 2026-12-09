@@ -1,6 +1,9 @@
 [package]
 name = "inkdown"
-version = "0.1.6"
+version = "0.1.7"
+license = "MIT"
+description = "Lightweight Markdown viewer and editor for GNOME"
+repository = "https://github.com/6im0n/Inkdown"
 edition = "2024"
 
 [dependencies]
@@ -14,6 +17,20 @@ sourceview5 = "0.11.3"
 [features]
 # Benchmark hook for assets/bench-run.sh; never in a normal build.
 bench = []
+
+[package.metadata.deb]
+# Used by `cargo deb` (.deb for Ubuntu 26.04+ / Debian testing).
+maintainer = "6im0n <46846093+6im0n@users.noreply.github.com>"
+section = "editors"
+copyright = "2026, 6im0n"
+extended-description = "A fast Markdown viewer and editor for GNOME, written in Rust with GTK 4 and libadwaita. It renders natively, with no browser engine."
+# $auto only asks for GTK 4.12; the app uses 4.20 API, so refuse to install on older (e.g. Debian 13).
+depends = "$auto, libgtk-4-1 (>= 4.20)"
+assets = [
+    ["target/release/inkdown", "usr/bin/", "755"],
+    ["assets/inkdown.desktop", "usr/share/applications/", "644"],
+    ["assets/logo-128.png", "usr/share/icons/hicolor/128x128/apps/dev.inkdown.Inkdown.png", "644"],
+]
 
 [profile.release]
 # Whole-program optimisation: drops unused dependency code, so less of it loads into RAM.

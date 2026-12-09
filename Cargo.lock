@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "inkdown"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "gtk4",
  "libadwaita",

@@ -1,2 +1,4 @@
 target/
 .claude/worktrees/
+packaging/arch/*/
+packaging/arch/*.pkg.tar.*

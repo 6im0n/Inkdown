@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org). While the version starts with
 0, any release may change behaviour.
 
+## 0.1.7 – 2026-12-09
+
+- MIT license.
+- Arch Linux package: a PKGBUILD in `packaging/arch`, and each published GitHub release
+  gets the built `.pkg.tar.zst` attached.
+- Fedora package: a spec in `packaging/fedora`, built on COPR (`6im0n/Inkdown`) for each
+  published GitHub release.
+- Ubuntu 26.04+ / Debian testing package: each published GitHub release gets a `.deb`
+  (built with `cargo deb`).
+- Nix flake: `nix run github:6im0n/Inkdown`. `packaging/nixpkgs` holds the package and the
+  steps to submit it to nixpkgs.
+
 ## 0.1.6 – 2026-12-09
 
 - Inkdown reopens the windows and tabs from last time, with their views; a file you open at start is added to them. Preferences → Reopen Tabs from Last Time turns it off.

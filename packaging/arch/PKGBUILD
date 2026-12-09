@@ -1,0 +1,32 @@
+# Maintainer: 6im0n <https://github.com/6im0n>
+pkgname=inkdown
+pkgver=0.1.7
+pkgrel=1
+pkgdesc='Lightweight Markdown viewer and editor for GNOME'
+arch=(x86_64 aarch64)
+url='https://github.com/6im0n/Inkdown'
+license=(MIT)
+depends=(glib2 glibc graphene gtk4 gtksourceview5 hicolor-icon-theme libadwaita libgcc pango)
+makedepends=(cargo git)
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+  cd $pkgname
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd $pkgname
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd $pkgname
+  install -Dm755 target/release/inkdown -t "$pkgdir/usr/bin"
+  install -Dm644 assets/inkdown.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 assets/logo-128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/dev.inkdown.Inkdown.png"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

@@ -91,7 +91,8 @@ mod tests {
     fn exec(cmd: &str, stdin: &str) -> String {
         let mut child = Command::new("bash")
             .args(["-c", SCRIPT, "inkdown", cmd])
-            .env("SHELL", "/bin/true")
+            // From PATH: Nix builds have no /bin/true.
+            .env("SHELL", "true")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
