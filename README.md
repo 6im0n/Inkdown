@@ -7,23 +7,42 @@
 A fast Markdown viewer and editor for GNOME, written in Rust with GTK 4 and
 libadwaita. It renders natively, with no browser engine.
 
-## Build
-
-Needs the development packages for GTK ≥ 4.20, libadwaita ≥ 1.7 and
-gtksourceview 5.
-
-```bash
-cargo build --release
-```
-
 ## Install
 
-```bash
-cargo install --path .
-cp assets/inkdown.desktop ~/.local/share/applications/
-install -Dm644 assets/logo-128.png ~/.local/share/icons/hicolor/128x128/apps/dev.inkdown.Inkdown.png
-xdg-mime default inkdown.desktop text/markdown   # optional: make it the default
-```
+1. Install Rust 1.95 or newer and the development files for GTK ≥ 4.20,
+   libadwaita ≥ 1.7 and GtkSourceView 5:
+
+   ```bash
+   # Arch
+   sudo pacman -S --needed base-devel rustup gtk4 libadwaita gtksourceview5
+   rustup default stable
+   # Fedora
+   sudo dnf install gcc gtk4-devel libadwaita-devel gtksourceview5-devel
+   # Debian / Ubuntu
+   sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+   ```
+
+   On Fedora, Debian and Ubuntu, get Rust from [rustup.rs](https://rustup.rs): the
+   distribution's own Rust is often older than 1.95.
+
+2. Build:
+
+   ```bash
+   cargo build --release
+   ```
+
+   You can already run it with `./target/release/inkdown FILE.md`.
+
+3. Install it, so it shows up in the app grid and runs as `inkdown`:
+
+   ```bash
+   sudo install -Dm755 target/release/inkdown /usr/local/bin/inkdown
+   install -Dm644 assets/inkdown.desktop ~/.local/share/applications/inkdown.desktop
+   install -Dm644 assets/logo-128.png ~/.local/share/icons/hicolor/128x128/apps/dev.inkdown.Inkdown.png
+   xdg-mime default inkdown.desktop text/markdown   # optional: open .md files with Inkdown
+   ```
+
+To update, pull the changes, build again (step 2), then re-run the first `install` line.
 
 ## Shortcuts
 
