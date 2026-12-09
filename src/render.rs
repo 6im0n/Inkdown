@@ -25,6 +25,7 @@ pub struct Env {
     pub on_link: Rc<dyn Fn(&str)>,
 }
 
+#[derive(Clone)]
 pub struct Heading {
     pub level: u8,
     pub text: String,
@@ -32,7 +33,8 @@ pub struct Heading {
     pub slug: String,
     /// Byte offset in the source of the block holding this heading.
     pub offset: usize,
-    pub widget: gtk::Widget,
+    /// The heading's label (block layout only).
+    pub widget: Option<gtk::Widget>,
 }
 
 #[derive(Default)]
@@ -74,7 +76,7 @@ impl Renderer {
                     text: text.clone(),
                     slug: unique(&mut slugs, slug(text)),
                     offset: range.start,
-                    widget: widget.clone(),
+                    widget: Some(widget.clone()),
                 });
             }
             widgets.push(block.widget.clone());
@@ -106,7 +108,7 @@ pub fn slug(text: &str) -> String {
 }
 
 /// Appends -1, -2, … until the slug is unused, like GitHub.
-fn unique(seen: &mut HashSet<String>, base: String) -> String {
+pub(crate) fn unique(seen: &mut HashSet<String>, base: String) -> String {
     let mut s = base.clone();
     let mut n = 0;
     while !seen.insert(s.clone()) {
@@ -116,7 +118,7 @@ fn unique(seen: &mut HashSet<String>, base: String) -> String {
     s
 }
 
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
@@ -127,14 +129,14 @@ fn options() -> Options {
         | Options::ENABLE_SUBSCRIPT
 }
 
-fn hash(s: &str) -> u64 {
+pub(crate) fn hash(s: &str) -> u64 {
     let mut h = DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
 }
 
 /// Groups events into top-level blocks: (event index range, source byte range).
-fn split_blocks(events: &[(Event, Range<usize>)]) -> Vec<(Range<usize>, Range<usize>)> {
+pub(crate) fn split_blocks(events: &[(Event, Range<usize>)]) -> Vec<(Range<usize>, Range<usize>)> {
     let mut blocks = Vec::new();
     let (mut depth, mut start) = (0, 0);
     for (i, (event, _)) in events.iter().enumerate() {
@@ -176,6 +178,15 @@ fn sync_children(target: &gtk::Box, widgets: &[gtk::Widget]) {
         }
         prev = Some(w);
     }
+}
+
+/// Widgets for one element's events (a table or a diagram, embedded by the continuous view).
+pub(crate) fn build_widget(
+    events: &[(Event, Range<usize>)],
+    env: &Env,
+    textures: &mut HashMap<u64, gdk::Texture>,
+) -> gtk::Widget {
+    build(events, env, textures).widget
 }
 
 fn build(
@@ -633,8 +644,8 @@ fn code_view(lang: &str, code: &str, env: &Env) -> gtk::Overlay {
         .language(&id)
         .or_else(|| languages.guess_language(Some(format!("x.{id}")), None));
     buffer.set_language(language.as_ref());
-    let scheme = if env.dark { "Adwaita-dark" } else { "Adwaita" };
-    buffer.set_style_scheme(sourceview5::StyleSchemeManager::default().scheme(scheme).as_ref());
+    let scheme = crate::theme::current().palette(env.dark).code.clone();
+    buffer.set_style_scheme(sourceview5::StyleSchemeManager::default().scheme(&scheme).as_ref());
     let view = sourceview5::View::builder()
         .buffer(&buffer)
         .editable(false)
@@ -667,7 +678,7 @@ fn code_view(lang: &str, code: &str, env: &Env) -> gtk::Overlay {
 }
 
 /// Fence info word → GtkSourceView language id.
-fn lang_id(lang: &str) -> String {
+pub(crate) fn lang_id(lang: &str) -> String {
     let lang = lang.to_ascii_lowercase();
     match lang.as_str() {
         "py" | "python" => "python3",
@@ -683,18 +694,18 @@ fn lang_id(lang: &str) -> String {
     .into()
 }
 
-fn has_scheme(url: &str) -> bool {
+pub(crate) fn has_scheme(url: &str) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| {
         !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     })
 }
 
-fn is_br(tag: &str) -> bool {
+pub(crate) fn is_br(tag: &str) -> bool {
     tag.trim_start_matches('<').trim_end_matches(['>', '/']).trim().eq_ignore_ascii_case("br")
 }
 
 /// Raw HTML block → its text: `<br>` becomes a newline, other tags go, blank lines go.
-fn strip_html(html: &str) -> String {
+pub(crate) fn strip_html(html: &str) -> String {
     let mut text = String::new();
     let mut rest = html;
     while let Some(open) = rest.find('<') {

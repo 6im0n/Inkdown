@@ -30,7 +30,8 @@ xdg-mime default inkdown.desktop text/markdown   # optional: make it the default
 | Ctrl+G / Ctrl+Shift+G | Next / previous match |
 | Esc | Close search |
 | F9 | Outline sidebar |
-| Drag across blocks / Ctrl+A, then Ctrl+C | Rich view: copy whole blocks as Markdown |
+| Select, then Ctrl+C | Rich view: copy the Markdown behind the selection |
+| Ctrl+, | Preferences |
 | Ctrl+O | Open |
 | Ctrl+S | Save now |
 | Ctrl+W | Close |
@@ -38,3 +39,30 @@ xdg-mime default inkdown.desktop text/markdown   # optional: make it the default
 
 Edits are saved automatically shortly after you stop typing.
 When the file changes on disk, the view reloads it.
+
+## Rich view
+
+The rich view is one continuous page: select across paragraphs, headings, lists and code
+like in a browser. Ctrl+C copies the Markdown source of the selection, not the rendered
+text. A selection that starts at a heading or code block also copies its `#` or fences.
+
+Preferences (menu button, or Ctrl+,) can switch the rich view to **Blocks**, the older
+layout where each element is its own widget and you copy whole blocks. Inkdown builds
+only one layout at startup, so the change applies after a restart.
+
+## Themes
+
+Themes set the colours of the rendered Markdown and of its code blocks. Inkdown ships
+with **GitHub** (the default) and **Sepia**, both in [`theme/`](theme). Each theme has a
+light and a dark palette, and Inkdown follows the system's dark style.
+
+To make your own:
+
+```bash
+mkdir -p ~/.config/inkdown/themes
+cp theme/github.theme ~/.config/inkdown/themes/mine.theme
+```
+
+Change `Name=` and any colours, then pick the theme in Preferences. Keys you leave out
+fall back to GitHub's, so a theme can be as short as a few lines. `theme/github.theme`
+documents every key.

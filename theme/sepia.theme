@@ -1,0 +1,37 @@
+# Example Inkdown theme: warm paper for long reads.
+# See github.theme for every key and how to install your own.
+
+[Theme]
+Name=Sepia
+
+[Light]
+fg=#3b2f22
+muted=#7d6a54
+bg=#f5ecd9
+border=#ddcfb4
+code-bg=#ece1c8
+inline-code=rgba(125,106,84,0.18)
+row-alt=#efe5cf
+link=#9a4d12
+note=#2f6f9f
+tip=#4d7c2a
+important=#7b4aa6
+warning=#a86b00
+caution=#b3362b
+code=solarized-light
+
+[Dark]
+fg=#e6dccb
+muted=#a8998a
+bg=#1f1b16
+border=#3d352b
+code-bg=#29241d
+inline-code=rgba(168,153,138,0.18)
+row-alt=#262119
+link=#e3a35f
+note=#7fb2dc
+tip=#9bc074
+important=#c39be0
+warning=#e0b04f
+caution=#ec7a6d
+code=solarized-dark

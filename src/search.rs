@@ -8,8 +8,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib, graphene, pango};
 use sourceview5::prelude::*;
 
-use crate::Mode;
-use crate::render::Renderer;
+use crate::{Mode, Rich};
 
 const MATCH_BG: &str = "#fde68a";
 const CURRENT_BG: &str = "#fb923c";
@@ -24,7 +23,7 @@ const MARGIN: f64 = 80.0;
 struct Holder {
     widget: gtk::Widget,
     text: String,
-    /// Index of the preview's top-level child, i.e. of the renderer block.
+    /// Index of the preview's top-level child (a renderer block); 0 for the continuous view.
     block: usize,
 }
 
@@ -48,9 +47,10 @@ pub struct Search {
     buffer: sourceview5::Buffer,
     settings: sourceview5::SearchSettings,
     context: sourceview5::SearchContext,
-    preview: gtk::Box,
+    /// A Box of blocks, or the continuous view's TextView.
+    preview: gtk::Widget,
     scroller: gtk::ScrolledWindow,
-    renderer: Rc<RefCell<Renderer>>,
+    rich: Rich,
     mode: Rc<Cell<Mode>>,
     holders: RefCell<Vec<Holder>>,
     hits: RefCell<Vec<Hit>>,
@@ -61,9 +61,9 @@ pub struct Search {
 impl Search {
     pub fn new(
         editor: &sourceview5::View,
-        preview: &gtk::Box,
+        preview: &gtk::Widget,
         preview_scroller: &gtk::ScrolledWindow,
-        renderer: Rc<RefCell<Renderer>>,
+        rich: Rich,
         mode: Rc<Cell<Mode>>,
     ) -> Rc<Self> {
         let entry = gtk::SearchEntry::builder()
@@ -126,7 +126,7 @@ impl Search {
             context,
             preview: preview.clone(),
             scroller: preview_scroller.clone(),
-            renderer,
+            rich,
             mode,
             holders: RefCell::default(),
             hits: RefCell::default(),
@@ -208,9 +208,14 @@ impl Search {
             return; // closed, and nothing left painted in the preview
         }
         let mut holders = Vec::new();
-        let blocks = successors(self.preview.first_child(), |c| c.next_sibling());
-        for (block, child) in blocks.enumerate() {
-            collect(&child, block, &mut holders);
+        // shortcut: in the continuous view, text inside embedded tables isn't searched; walk the view's anchored children to add it.
+        let roots: Vec<gtk::Widget> = if self.preview.is::<gtk::TextView>() {
+            vec![self.preview.clone()]
+        } else {
+            successors(self.preview.first_child(), |c| c.next_sibling()).collect()
+        };
+        for (block, child) in roots.iter().enumerate() {
+            collect(child, block, &mut holders);
         }
         let query = self.entry.text();
         let mut hits: Vec<Hit> = Vec::new();
@@ -425,19 +430,36 @@ impl Search {
             return self.next();
         }
 
-        // Rich: the k-th match of the current block in the preview is taken to be the
-        // k-th match in that block's source.
-        let hit = self.hits.borrow().get(self.current.get()).map(|h| (h.holder, h.k));
-        let Some((holder, k)) = hit else { return };
-        let block = self.holders.borrow()[holder].block;
-        let Some(range) = self.renderer.borrow().blocks.get(block).cloned() else { return };
+        let hit = self.hits.borrow().get(self.current.get()).map(|h| (h.holder, h.k, h.range.clone()));
+        let Some((holder, k, range)) = hit else { return };
         let src = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), true);
-        // `get` also guards against block ranges that are stale until the next render.
-        let Some(block_src) = src.get(range.clone()) else { return };
-        let found = find_all(block_src, &self.entry.text(), self.case.is_active());
-        let Some(m) = found.get(k).or(found.first()) else { return };
-        let a = char_offset(&src, range.start + m.start);
-        let b = char_offset(&src, range.start + m.end);
+        let needle = self.entry.text();
+        let m = match &self.rich {
+            // Each rendered char maps to the source; only plain text maps exactly, and the
+            // match must read the same there (so not across **bold** or an escape).
+            Rich::Flow(flow) => {
+                let text = &self.holders.borrow()[holder].text;
+                let (a, b) = (char_offset(text, range.start), char_offset(text, range.end));
+                let Some(m) = flow.source_range(a, b) else { return self.next() };
+                let found = src.get(m.clone()).map(|s| find_all(s, &needle, self.case.is_active()));
+                if !matches!(found.as_deref(), Some([r]) if *r == (0..m.len())) {
+                    return self.next();
+                }
+                m
+            }
+            // The k-th match of the current block in the preview is taken to be the k-th
+            // match in that block's source.
+            Rich::Blocks { renderer, .. } => {
+                let block = self.holders.borrow()[holder].block;
+                let Some(range) = renderer.borrow().blocks.get(block).cloned() else { return };
+                // `get` also guards against block ranges that are stale until the next render.
+                let Some(block_src) = src.get(range.clone()) else { return };
+                let found = find_all(block_src, &needle, self.case.is_active());
+                let Some(m) = found.get(k).or(found.first()) else { return };
+                range.start + m.start..range.start + m.end
+            }
+        };
+        let (a, b) = (char_offset(&src, m.start), char_offset(&src, m.end));
         self.buffer.begin_user_action();
         let (mut s, mut e) = (self.buffer.iter_at_offset(a), self.buffer.iter_at_offset(b));
         self.buffer.delete(&mut s, &mut e);
@@ -455,7 +477,8 @@ fn collect(widget: &gtk::Widget, block: usize, out: &mut Vec<Holder>) {
         label.text().into()
     } else if let Some(view) = widget.downcast_ref::<gtk::TextView>() {
         let buf = view.buffer();
-        buf.text(&buf.start_iter(), &buf.end_iter(), true).into()
+        // slice, not text: it keeps U+FFFC for embedded widgets, so char offsets match the buffer's.
+        buf.slice(&buf.start_iter(), &buf.end_iter(), true).into()
     } else {
         for child in successors(widget.first_child(), |c| c.next_sibling()) {
             collect(&child, block, out);

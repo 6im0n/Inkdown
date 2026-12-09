@@ -1,37 +1,14 @@
-/* GitHub (Primer) look for the rendered preview. Loaded at priority 700. */
+/* Layout of the rendered preview (GitHub look). Loaded at priority 700. */
 
-.markdown-page {
-  --fg: #1f2328;
-  --muted: #59636e;
-  --bg: #ffffff;
-  --border: #d1d9e0;
-  --code-bg: #f6f8fa;
-  --row-alt: #f6f8fa;
-  --link: #0969da;
-  --note: #0969da;
-  --tip: #1a7f37;
-  --important: #8250df;
-  --warning: #9a6700;
-  --caution: #d1242f;
-  background: var(--bg);
-}
+/* Colours (--fg, --bg, --link, …) come from the active theme: see theme/github.theme. */
+.markdown-page { background: var(--bg); }
 
-@media (prefers-color-scheme: dark) {
-  .markdown-page {
-    --fg: #f0f6fc;
-    --muted: #9198a1;
-    --bg: #0d1117;
-    --border: #3d444d;
-    --code-bg: #151b23;
-    --row-alt: #151b23;
-    --link: #4493f8;
-    --note: #4493f8;
-    --tip: #3fb950;
-    --important: #ab7df8;
-    --warning: #d29922;
-    --caution: #f85149;
-  }
-}
+/* Continuous view: one text surface; its decorations are drawn by flow.rs. */
+textview.flow,
+textview.flow > text { background: transparent; color: var(--fg); }
+/* Tables and diagrams embedded in it come from the block renderer. */
+textview.flow .block { margin: 0; }
+textview.flow .run-button { min-width: 28px; min-height: 28px; padding: 0; margin: 6px -8px 0 0; }
 
 .markdown-body {
   color: var(--fg);

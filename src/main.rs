@@ -1,8 +1,11 @@
 mod blocksel;
+mod flow;
 mod mermaid;
 mod render;
 mod search;
+mod settings;
 mod terminal;
+mod theme;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -40,6 +43,46 @@ impl Mode {
     }
 }
 
+/// The rich view: one continuous text surface (default), or separate block widgets.
+/// Preferences picks one at startup, so the other is never built.
+#[derive(Clone)]
+pub enum Rich {
+    Flow(Rc<flow::Flow>),
+    Blocks {
+        renderer: Rc<RefCell<render::Renderer>>,
+        preview: gtk::Box,
+        clamp: adw::Clamp,
+        blocksel: Rc<blocksel::BlockSelection>,
+    },
+}
+
+impl Rich {
+    fn render(&self, src: &str, env: &render::Env) {
+        match self {
+            Rich::Flow(flow) => flow.render(src, env),
+            Rich::Blocks { renderer, preview, blocksel, .. } => {
+                renderer.borrow_mut().render(src, preview, env);
+                blocksel.clear();
+            }
+        }
+    }
+
+    /// Drop every cache (theme, scale or file changed).
+    fn reset(&self) {
+        match self {
+            Rich::Flow(flow) => flow.reset(),
+            Rich::Blocks { renderer, .. } => renderer.borrow_mut().reset(),
+        }
+    }
+
+    fn headings(&self) -> Vec<render::Heading> {
+        match self {
+            Rich::Flow(flow) => flow.headings(),
+            Rich::Blocks { renderer, .. } => renderer.borrow().headings.clone(),
+        }
+    }
+}
+
 /// What to do so the buffer and the file on disk agree.
 #[derive(Debug, PartialEq, Eq)]
 enum Sync {
@@ -67,11 +110,14 @@ fn decide(disk: &str, known: &str, buffer: &str) -> Sync {
 }
 
 fn main() -> glib::ExitCode {
+    let settings = settings::load();
+    let blocks = settings.blocks;
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
-    app.connect_startup(|app| {
+    app.connect_startup(move |app| {
+        let display = gdk::Display::default().unwrap();
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("style.css"));
         // An app-made provider ignores the dark scheme unless told; this drives the @media query.
@@ -81,7 +127,9 @@ fn main() -> glib::ExitCode {
             .sync_create()
             .build();
         // Above APPLICATION (600) so code-block backgrounds beat the sourceview scheme.
-        gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &css, 700);
+        gtk::style_context_add_provider_for_display(&display, &css, 700);
+        theme::install(&display);
+        theme::set(&settings.theme);
         let quit = gio::ActionEntry::builder("quit")
             .activate(|app: &adw::Application, _, _| app.quit())
             .build();
@@ -97,16 +145,17 @@ fn main() -> glib::ExitCode {
             ("win.outline", &["F9"]),
             ("win.open", &["<Ctrl>o"]),
             ("win.save", &["<Ctrl>s"]),
+            ("win.preferences", &["<Ctrl>comma"]),
             ("window.close", &["<Ctrl>w"]),
             ("app.quit", &["<Ctrl>q"]),
         ] {
             app.set_accels_for_action(action, keys);
         }
     });
-    app.connect_activate(|app| Win::new(app).window.present());
-    app.connect_open(|app, files, _| {
+    app.connect_activate(move |app| Win::new(app, blocks).window.present());
+    app.connect_open(move |app, files, _| {
         for file in files {
-            let win = Win::new(app);
+            let win = Win::new(app, blocks);
             win.open(file.clone());
             win.window.present();
         }
@@ -121,18 +170,17 @@ struct Win {
     modes: adw::ToggleGroup,
     outline_toggle: gtk::ToggleButton,
     outline: gtk::ListBox,
+    /// (level, text) the outline rows show; rebuilding hundreds of rows per keystroke is slow.
+    outline_items: RefCell<Vec<(u8, String)>>,
     paned: gtk::Paned,
     editor_scroll: gtk::ScrolledWindow,
     editor: sourceview5::View,
     buffer: sourceview5::Buffer,
     preview_scroll: gtk::ScrolledWindow,
-    preview_clamp: adw::Clamp,
-    preview: gtk::Box,
+    rich: Rich,
     banner: adw::Banner,
     toasts: adw::ToastOverlay,
     search: Rc<search::Search>,
-    blocksel: Rc<blocksel::BlockSelection>,
-    renderer: Rc<RefCell<render::Renderer>>,
     mode: Rc<Cell<Mode>>,
     file: RefCell<Option<gio::File>>,
     /// Disk content we last read or wrote (see `decide`).
@@ -144,7 +192,7 @@ struct Win {
 }
 
 impl Win {
-    fn new(app: &adw::Application) -> Rc<Self> {
+    fn new(app: &adw::Application, blocks: bool) -> Rc<Self> {
         let buffer = sourceview5::Buffer::new(None);
         buffer.set_language(sourceview5::LanguageManager::default().language("markdown").as_ref());
         let editor = sourceview5::View::builder()
@@ -161,26 +209,53 @@ impl Win {
             .build();
         let editor_scroll = gtk::ScrolledWindow::builder().child(&editor).hexpand(true).build();
 
-        let preview = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["markdown-body"])
-            .build();
-        let preview_clamp = adw::Clamp::builder()
-            .maximum_size(960)
-            .tightening_threshold(720)
-            .child(&preview)
-            .build();
-        // The automatic viewport gives content its minimum height, which is 0 for shrinkable pictures.
-        let viewport = gtk::Viewport::builder()
-            .vscroll_policy(gtk::ScrollablePolicy::Natural)
-            .child(&preview_clamp)
-            .build();
+        let toasts = adw::ToastOverlay::new();
         let preview_scroll = gtk::ScrolledWindow::builder()
-            .child(&viewport)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .hexpand(true)
             .css_classes(["markdown-page"])
             .build();
+        let rich = if blocks {
+            let preview = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .css_classes(["markdown-body"])
+                .build();
+            let clamp = adw::Clamp::builder()
+                .maximum_size(960)
+                .tightening_threshold(720)
+                .child(&preview)
+                .build();
+            // The automatic viewport gives content its minimum height, which is 0 for shrinkable pictures.
+            let viewport = gtk::Viewport::builder()
+                .vscroll_policy(gtk::ScrollablePolicy::Natural)
+                .child(&clamp)
+                .build();
+            preview_scroll.set_child(Some(&viewport));
+            let renderer = Rc::new(RefCell::new(render::Renderer::default()));
+            let blocksel = blocksel::BlockSelection::attach(
+                &preview,
+                &preview_scroll,
+                renderer.clone(),
+                buffer.clone().upcast(),
+                glib::clone!(
+                    #[weak]
+                    toasts,
+                    move |n| {
+                        let blocks = if n == 1 { "block" } else { "blocks" };
+                        toasts.add_toast(adw::Toast::new(&format!("Copied {n} {blocks} as Markdown")));
+                    }
+                ),
+            );
+            Rich::Blocks { renderer, preview, clamp, blocksel }
+        } else {
+            let flow = flow::Flow::new();
+            preview_scroll.set_child(Some(&flow.view));
+            Rich::Flow(flow)
+        };
+        let preview: gtk::Widget = match &rich {
+            Rich::Flow(flow) => flow.view.clone().upcast(),
+            Rich::Blocks { preview, .. } => preview.clone().upcast(),
+        };
 
         let paned = gtk::Paned::builder()
             .start_child(&editor_scroll)
@@ -249,6 +324,16 @@ impl Win {
                 .action_name("win.open")
                 .build(),
         );
+        let menu = gio::Menu::new();
+        menu.append(Some("Preferences"), Some("win.preferences"));
+        header.pack_end(
+            &gtk::MenuButton::builder()
+                .icon_name("open-menu-symbolic")
+                .tooltip_text("Main Menu")
+                .menu_model(&menu)
+                .primary(true)
+                .build(),
+        );
         header.pack_end(&modes);
 
         let banner = adw::Banner::builder()
@@ -256,24 +341,8 @@ impl Win {
             .button_label("Reload")
             .build();
 
-        let renderer = Rc::new(RefCell::new(render::Renderer::default()));
         let mode = Rc::new(Cell::new(Mode::Rich));
-        let search = search::Search::new(&editor, &preview, &preview_scroll, renderer.clone(), mode.clone());
-        let toasts = adw::ToastOverlay::new();
-        let blocksel = blocksel::BlockSelection::attach(
-            &preview,
-            &preview_scroll,
-            renderer.clone(),
-            buffer.clone().upcast(),
-            glib::clone!(
-                #[weak]
-                toasts,
-                move |n| {
-                    let blocks = if n == 1 { "block" } else { "blocks" };
-                    toasts.add_toast(adw::Toast::new(&format!("Copied {n} {blocks} as Markdown")));
-                }
-            ),
-        );
+        let search = search::Search::new(&editor, &preview, &preview_scroll, rich.clone(), mode.clone());
 
         // Search floats over the top-right corner of the content, like an IDE find widget.
         search.bar.set_halign(gtk::Align::End);
@@ -301,18 +370,16 @@ impl Win {
             modes,
             outline_toggle,
             outline,
+            outline_items: RefCell::default(),
             paned,
             editor_scroll,
             editor,
             buffer,
             preview_scroll,
-            preview_clamp,
-            preview,
+            rich,
             banner,
             toasts,
             search,
-            blocksel,
-            renderer,
             mode,
             file: RefCell::default(),
             known: RefCell::default(),
@@ -370,7 +437,7 @@ impl Win {
             #[weak(rename_to = win)]
             self,
             move |_| {
-                win.renderer.borrow_mut().reset();
+                win.rich.reset();
                 win.render();
             }
         ));
@@ -426,6 +493,9 @@ impl Win {
             action("outline", |w| w.outline_toggle.set_active(!w.outline_toggle.is_active())),
             action("open", |w| w.open_dialog()),
             action("save", |w| w.save_now()),
+            action("preferences", |w| settings::present(&w.window)),
+            // Sent to every window by Preferences when the theme changes.
+            action("restyle", |w| w.apply_theme()),
         ]);
     }
 
@@ -462,6 +532,9 @@ impl Win {
         }
         if mode != Mode::Rich {
             self.editor.grab_focus();
+        } else if let Rich::Flow(flow) = &self.rich {
+            // So Ctrl+A / Ctrl+C work on the page right away.
+            flow.view.grab_focus();
         }
         self.search.refresh();
     }
@@ -498,40 +571,43 @@ impl Win {
             on_run,
             on_link,
         };
-        self.renderer.borrow_mut().render(&self.text(), &self.preview, &env);
-        self.blocksel.clear();
+        self.rich.render(&self.text(), &env);
         self.rebuild_outline();
         self.search.refresh();
     }
 
     fn rebuild_outline(&self) {
+        let items: Vec<(u8, String)> = self.rich.headings().into_iter().map(|h| (h.level, h.text)).collect();
+        if *self.outline_items.borrow() == items {
+            return;
+        }
         self.outline.remove_all();
-        for h in &self.renderer.borrow().headings {
+        for (level, text) in &items {
             let label = gtk::Label::builder()
-                .label(&h.text)
+                .label(text)
                 .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
-                .margin_start(i32::from(h.level.saturating_sub(1)) * 12)
+                .margin_start(i32::from(level.saturating_sub(1)) * 12)
                 .build();
             self.outline.append(&label);
         }
+        *self.outline_items.borrow_mut() = items;
     }
 
     fn go_to_heading(&self, index: usize) {
-        let Some((widget, offset)) = self
-            .renderer
-            .borrow()
-            .headings
-            .get(index)
-            .map(|h| (h.widget.clone(), h.offset))
-        else {
-            return;
-        };
-        if self.mode.get() != Mode::Text
-            && let Some(p) = widget.compute_point(&self.preview_clamp, &gtk::graphene::Point::zero())
-        {
-            self.preview_scroll.vadjustment().set_value(f64::from(p.y()) - 8.0);
+        let Some(heading) = self.rich.headings().into_iter().nth(index) else { return };
+        if self.mode.get() != Mode::Text {
+            match &self.rich {
+                Rich::Flow(flow) => flow.scroll_to(index),
+                Rich::Blocks { clamp, .. } => {
+                    let point = heading.widget.and_then(|w| w.compute_point(clamp, &gtk::graphene::Point::zero()));
+                    if let Some(p) = point {
+                        self.preview_scroll.vadjustment().set_value(f64::from(p.y()) - 8.0);
+                    }
+                }
+            }
         }
+        let offset = heading.offset;
         if self.mode.get() != Mode::Rich {
             let chars = self.text().get(..offset).map_or(0, |s| s.chars().count());
             let mut iter = self.buffer.iter_at_offset(chars as i32);
@@ -542,7 +618,7 @@ impl Win {
 
     fn follow_link(&self, href: &str) {
         if let Some(slug) = href.strip_prefix('#') {
-            let index = self.renderer.borrow().headings.iter().position(|h| h.slug == slug);
+            let index = self.rich.headings().iter().position(|h| h.slug == slug);
             if let Some(i) = index {
                 self.go_to_heading(i);
             }
@@ -561,7 +637,7 @@ impl Win {
     fn apply_theme(self: &Rc<Self>) {
         let scheme = if adw::StyleManager::default().is_dark() { "Adwaita-dark" } else { "Adwaita" };
         self.buffer.set_style_scheme(sourceview5::StyleSchemeManager::default().scheme(scheme).as_ref());
-        self.renderer.borrow_mut().reset();
+        self.rich.reset();
         self.render();
     }
 
@@ -625,7 +701,7 @@ impl Win {
         }
         self.file.replace(Some(file));
         self.known.replace(text.clone());
-        self.renderer.borrow_mut().reset();
+        self.rich.reset();
         // set_text is not undoable, so a fresh file starts with an empty undo history.
         self.buffer.set_text(&text);
         self.buffer.place_cursor(&self.buffer.start_iter());

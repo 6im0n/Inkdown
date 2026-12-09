@@ -1,0 +1,45 @@
+# Inkdown theme: the colours of the rendered Markdown.
+#
+# To make your own, copy this file to ~/.config/inkdown/themes/NAME.theme, change Name
+# and any colours, then pick it in Preferences (the menu button, or Ctrl+,).
+# Keys you leave out fall back to this GitHub theme.
+#
+# Colours take any CSS colour: #rrggbb, rgb(), rgba() or a name.
+# "code" is the GtkSourceView style scheme that colours code blocks: Adwaita, Adwaita-dark,
+# classic, classic-dark, cobalt, cobalt-light, kate, kate-dark, oblivion,
+# solarized-light, solarized-dark, tango.
+
+[Theme]
+Name=GitHub
+
+[Light]
+fg=#1f2328
+muted=#59636e
+bg=#ffffff
+border=#d1d9e0
+code-bg=#f6f8fa
+inline-code=rgba(129,139,152,0.2)
+row-alt=#f6f8fa
+link=#0969da
+note=#0969da
+tip=#1a7f37
+important=#8250df
+warning=#9a6700
+caution=#d1242f
+code=Adwaita
+
+[Dark]
+fg=#f0f6fc
+muted=#9198a1
+bg=#0d1117
+border=#3d444d
+code-bg=#151b23
+inline-code=rgba(101,108,118,0.2)
+row-alt=#151b23
+link=#4493f8
+note=#4493f8
+tip=#3fb950
+important=#ab7df8
+warning=#d29922
+caution=#f85149
+code=Adwaita-dark
