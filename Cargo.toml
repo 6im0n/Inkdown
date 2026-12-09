@@ -14,3 +14,8 @@ sourceview5 = "0.11.3"
 [features]
 # Benchmark hook for assets/bench-run.sh; never in a normal build.
 bench = []
+
+[profile.release]
+# Whole-program optimisation: drops unused dependency code, so less of it loads into RAM.
+lto = true
+codegen-units = 1

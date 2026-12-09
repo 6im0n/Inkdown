@@ -33,7 +33,8 @@ libadwaita. It renders natively, with no browser engine.
    cargo build --release
    ```
 
-   You can already run it with `./target/release/inkdown FILE.md`.
+   It takes a few minutes: the release build optimises the whole program at once (LTO) for
+   a smaller binary. You can already run it with `./target/release/inkdown FILE.md`.
 
 3. Install it, so it shows up in the app grid and runs as `inkdown`:
 
@@ -121,11 +122,11 @@ Results on a Ryzen 7 3700X with an RTX 3080 (Vulkan renderer). The small file is
 | | small | big |
 |---|---:|---:|
 | Startup to first frame | 0.61 s | 0.87 s |
-| Full render (open, theme change) | 18 ms | 194 ms |
+| Full render (open, theme change) | 19 ms | 190 ms |
 | Keystroke in Split mode: render + paint | 0.7 ms | 3.8 ms |
-| CPU per keystroke | 1.6 ms | 8.1 ms |
+| CPU per keystroke | 1.6 ms | 8.0 ms |
 | Idle CPU | 0.05 % | 0.06 % |
-| RAM (PSS) after opening | 92 MiB | 109 MiB |
+| RAM (PSS) after opening | 90 MiB | 107 MiB |
 | GPU memory | 22 MiB | 22 MiB |
 
 Syntax colours of code blocks and of the editor load just after the first frame, since
