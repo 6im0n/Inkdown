@@ -1,6 +1,6 @@
 name: Release
 
-# Publishing a GitHub release for a vX.Y.Z tag attaches the Arch package and the .deb to it,
+# Publishing a GitHub release for a vX.Y.Z tag attaches the Arch package, the .deb and the AppImage to it,
 # and builds the Fedora package on COPR (needs the COPR_CONFIG secret: the ~/.config/copr file).
 on:
   release:
@@ -68,3 +68,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" target/debian/*.deb --repo "$GITHUB_REPOSITORY"
+
+  appimage:
+    runs-on: ubuntu-latest
+    # Oldest Fedora with GTK 4.20: the AppImage runs on glibc >= 2.42.
+    container: registry.fedoraproject.org/fedora:43
+    steps:
+      - run: dnf -y install gh
+      - uses: actions/checkout@v5
+      - run: packaging/appimage/build.sh
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" Inkdown-*.AppImage --repo "$GITHUB_REPOSITORY"

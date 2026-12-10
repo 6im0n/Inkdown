@@ -82,6 +82,17 @@ On NixOS, add `inputs.inkdown.url = "github:6im0n/Inkdown";` to your flake and
 `inputs.inkdown.packages.${pkgs.stdenv.hostPlatform.system}.default` to
 `environment.systemPackages`.
 
+### AppImage
+
+For any recent distribution (glibc 2.42 or newer: Fedora 43, Ubuntu 26.04, Debian testing,
+Arch, openSUSE Tumbleweed…), download `Inkdown-<version>-x86_64.AppImage` from the
+[latest release](https://github.com/6im0n/Inkdown/releases/latest), then:
+
+```bash
+chmod +x Inkdown-*-x86_64.AppImage
+./Inkdown-*-x86_64.AppImage
+```
+
 ### From source
 
 [Build a release binary](#build), then install it, so it shows up in the app grid and runs
