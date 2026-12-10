@@ -58,6 +58,10 @@ sudo dnf copr enable 6im0n/Inkdown
 sudo dnf install inkdown
 ```
 
+Or download the RPM for your Fedora release (`.fc43`, `.fc44`…) from the
+[latest release](https://github.com/6im0n/Inkdown/releases/latest) and run
+`sudo dnf install ./inkdown-*.rpm`. It won't update itself: COPR does.
+
 ### Ubuntu 26.04+ and Debian testing
 
 Download `inkdown_<version>-1_amd64.deb` from the

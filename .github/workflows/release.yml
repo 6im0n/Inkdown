@@ -1,7 +1,7 @@
 name: Release
 
 # Publishing a GitHub release for a vX.Y.Z tag attaches the Arch package, the .deb and the AppImage to it,
-# and builds the Fedora package on COPR (needs the COPR_CONFIG secret: the ~/.config/copr file).
+# and builds the Fedora package on COPR, then attaches its RPMs (needs the COPR_CONFIG secret: the ~/.config/copr file).
 on:
   release:
     types: [published]
@@ -35,9 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:latest
     steps:
-      - run: dnf -y install rpm-build rpmdevtools copr-cli
+      - run: dnf -y install rpm-build rpmdevtools copr-cli wget gh
       - uses: actions/checkout@v5
-      - name: Send the source package to COPR
+      - name: Build it on COPR
         env:
           COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
         run: |
@@ -46,8 +46,17 @@ jobs:
           mkdir -p ~/.config && printf '%s\n' "$COPR_CONFIG" > ~/.config/copr
           spectool -g -C . $spec
           rpmbuild -bs $spec --define "_sourcedir $PWD" --define "_srcrpmdir $PWD"
-          # COPR takes ~2 h; don't hold a runner for it. Results: the link in the job summary.
-          copr-cli build --nowait Inkdown inkdown-*.src.rpm | tee -a "$GITHUB_STEP_SUMMARY"
+          copr-cli build --nowait Inkdown inkdown-*.src.rpm > build.log
+          tee -a "$GITHUB_STEP_SUMMARY" < build.log
+          # COPR takes ~2 h: fine, a job may run 6 h and public repos don't use Actions minutes.
+          copr-cli watch-build "$(sed -n 's/^Created builds: //p' build.log)"
+      - name: Attach the RPMs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          copr-cli download-build --rpms -d copr "$(sed -n 's/^Created builds: //p' build.log)"
+          # One RPM per Fedora release and arch; rawhide's would be stale within weeks, it stays on COPR.
+          gh release upload "$GITHUB_REF_NAME" $(find copr -name '*.rpm' ! -name '*.src.rpm' ! -path '*rawhide*') --repo "$GITHUB_REPOSITORY"
 
   debian:
     runs-on: ubuntu-latest
