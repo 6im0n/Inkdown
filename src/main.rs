@@ -196,6 +196,58 @@ thread_local! {
     static TABS: RefCell<Vec<Rc<Tab>>> = RefCell::default();
 }
 
+/// Mouse-wheel notches glide to their target instead of jumping: a light momentum.
+/// GTK still handles the wheel event (its overlay scrollbar keeps animating forever if it
+/// never sees it); its jump is turned into a glide before anything is drawn. Touchpads keep
+/// GTK's own kinetic scrolling; Ctrl/Shift+wheel keep their default.
+fn smooth_wheel(scroll: &gtk::ScrolledWindow) {
+    let adj = scroll.vadjustment();
+    let target = Rc::new(Cell::new(0.0));
+    // Where a wheel notch started, until GTK has moved the adjustment for it.
+    let wheel_from = Rc::new(Cell::new(None::<f64>));
+    let anim = adw::TimedAnimation::builder()
+        .widget(scroll)
+        .duration(220)
+        .easing(adw::Easing::EaseOutCubic)
+        .target(&adw::CallbackAnimationTarget::new(glib::clone!(
+            #[weak]
+            adj,
+            move |v| adj.set_value(v)
+        )))
+        .build();
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    wheel.connect_scroll(glib::clone!(
+        #[weak]
+        adj,
+        #[strong]
+        wheel_from,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |c, _, _| {
+            let mods = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
+            if c.unit() == gdk::ScrollUnit::Wheel && !c.current_event_state().intersects(mods) {
+                wheel_from.set(Some(adj.value()));
+                // At an edge GTK doesn't move; forget the notch once the event is done.
+                let wheel_from = wheel_from.clone();
+                glib::idle_add_local_once(move || wheel_from.set(None));
+            }
+            glib::Propagation::Proceed
+        }
+    ));
+    scroll.add_controller(wheel);
+    adj.connect_value_changed(move |adj| {
+        let Some(from) = wheel_from.take() else { return };
+        // Notches during a glide add up from where it is heading.
+        let base = if anim.state() == adw::AnimationState::Playing { target.get() } else { from };
+        target.set((base + adj.value() - from).clamp(adj.lower(), adj.upper() - adj.page_size()));
+        adj.set_value(from);
+        anim.set_value_from(from);
+        anim.set_value_to(target.get());
+        anim.play();
+    });
+}
+
 /// The tab whose page child is `child`.
 fn tab_of(child: &gtk::Widget) -> Option<Rc<Tab>> {
     TABS.with_borrow(|tabs| tabs.iter().find(|t| t.root.upcast_ref::<gtk::Widget>() == child).cloned())
@@ -686,6 +738,8 @@ impl Tab {
             preview_scroll.set_child(Some(&flow.view));
             Rich::Flow(flow)
         };
+        smooth_wheel(&editor_scroll);
+        smooth_wheel(&preview_scroll);
         let preview: gtk::Widget = match &rich {
             Rich::Flow(flow) => flow.view.clone().upcast(),
             Rich::Blocks { preview, .. } => preview.clone().upcast(),

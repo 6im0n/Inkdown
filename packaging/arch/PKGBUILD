@@ -1,6 +1,6 @@
 # Maintainer: 6im0n <https://github.com/6im0n>
 pkgname=inkdown
-pkgver=0.1.7
+pkgver=0.1.8
 pkgrel=1
 pkgdesc='Lightweight Markdown viewer and editor for GNOME'
 arch=(x86_64 aarch64)
